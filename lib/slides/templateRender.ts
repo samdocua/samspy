@@ -14,6 +14,8 @@
 //
 // Version history:
 //   v0.1.0 (2026-11-28) — initial.
+//   v0.1.1 (2026-11-28) — boxLayer fits and centres by the real ink height (ascent + descent of
+//                         the letters): the last line's descenders were cut off at the layer edge.
 
 import { loadImage } from './render';
 import { templateById, templateSrc, type Pt, type TemplateGeom } from './templates';
@@ -114,23 +116,34 @@ function wrapBalanced(text: string, m: Measure, maxW: number): string[] {
 function boxLayer(text: string, W: number, H: number, color: string, maxSize: number, gap: number) {
   const c = canvas(W, H);
   const ctx = c.getContext('2d')!;
+  // real ink height of the block: (n-1) line steps + ascent of the tallest letter + descent of
+  // the lowest one (g, y, p …) — the line step alone is shorter than Playfair's glyphs
+  const block = (lines: string[], size: number) => {
+    let asc = 0, desc = 0;
+    for (const l of lines) {
+      const mt = ctx.measureText(l);
+      asc = Math.max(asc, mt.actualBoundingBoxAscent);
+      desc = Math.max(desc, mt.actualBoundingBoxDescent);
+    }
+    return { asc, h: size * gap * (lines.length - 1) + asc + desc };
+  };
   let size = maxSize;
   let lines: string[] = [];
   for (; size > 10; size -= 4) {
     ctx.font = font(size);
     const m: Measure = (s) => ctx.measureText(s).width;
     lines = wrapBalanced(text, m, W);
-    if (size * gap * lines.length <= H && lines.every((l) => m(l) <= W)) break;
+    if (block(lines, size).h <= H && lines.every((l) => m(l) <= W)) break;
   }
   ctx.font = font(size);
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  const lh = size * gap;
-  let y = (H - lh * lines.length) / 2;
+  ctx.textBaseline = 'alphabetic';
+  const { asc, h } = block(lines, size);
+  let y = (H - h) / 2 + asc;
   for (const l of lines) {
-    ctx.fillText(l, W / 2, y + size * 0.08);
-    y += lh;
+    ctx.fillText(l, W / 2, y);
+    y += size * gap;
   }
   return c;
 }
