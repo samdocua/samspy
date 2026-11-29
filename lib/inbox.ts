@@ -11,6 +11,8 @@
 //
 // Version history:
 //   v0.1.0 (2026-11-29) — initial.
+//   v0.1.1 (2026-11-29) — new Instagram share links instagram.com/share/<id> (what «Копировать
+//                         ссылку» gives now) are resolved by their redirect to /reel|p/<code>.
 
 import { randomBytes } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -18,6 +20,27 @@ import { scPost } from '@/lib/scrape/sc';
 
 const BUCKET = 'shares';
 const IG_URL = /^https?:\/\/(?:www\.|m\.)?instagram\.com\/(?:[\w.]+\/)?(?:p|reel|reels|tv)\/([\w-]{5,})/i;
+const IG_SHARE = /^https?:\/\/(?:www\.|m\.)?instagram\.com\/share\/(?:(?:p|reel|reels|tv)\/)?[\w-]{5,}/i;
+const UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+
+/** instagram.com/share/<id> → the post link it redirects to (null if it does not). */
+async function resolveShare(raw: string): Promise<string | null> {
+  let url = raw.trim();
+  for (let hop = 0; hop < 5; hop++) {
+    const res = await fetch(url, { redirect: 'manual', headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
+    const loc = res?.headers.get('location');
+    if (!loc) break;
+    url = new URL(loc, url).toString();
+    if (IG_URL.test(url)) return url;
+  }
+  // some answers come as a page with the canonical link instead of a redirect
+  const res = await fetch(raw.trim(), { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  if (res && IG_URL.test(res.url)) return res.url;
+  const html = res ? await res.text().catch(() => '') : '';
+  const m = html.match(/instagram\.com\/(?:[\w.]+\/)?(?:p|reel|reels|tv)\/[\w-]{5,}/i);
+  return m ? `https://www.${m[0]}` : null;
+}
 
 export interface InboxRow {
   id: string;
@@ -96,7 +119,15 @@ async function download(url: string): Promise<{ buf: ArrayBuffer; type: string }
 
 /** Inserts the row, downloads the post, returns the finished row (status done | error). */
 export async function receivePost(sb: SupabaseClient, rawUrl: string): Promise<InboxRow> {
-  const parsed = parseIgUrl(rawUrl);
+  let link = rawUrl.replace(/\s+/g, '');
+  let parsed = parseIgUrl(link);
+  if (!parsed && IG_SHARE.test(link)) {
+    const real = await resolveShare(link);
+    if (real) parsed = parseIgUrl(real);
+    // Instagram did not redirect (e.g. sent the server to the login page) — ScrapeCreators gets
+    // the share link itself; the real code comes back with the post
+    else parsed = { url: link.split('?')[0], code: link.split('?')[0].split('/').filter(Boolean).pop() ?? 'share' };
+  }
   if (!parsed) throw new Error('Это не ссылка на пост или Reels в Instagram.');
   await cleanupInbox(sb).catch(() => {});
   const { data: row, error } = await sb
