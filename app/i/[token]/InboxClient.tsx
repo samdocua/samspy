@@ -7,6 +7,8 @@
 //
 // Version history:
 //   v0.1.0 (2026-11-29) — initial.
+//   v0.1.1 (2026-11-29) — accepts share links instagram.com/share/<id>; the link is trimmed of
+//                         spaces and line breaks before the check.
 'use client';
 
 import { useState } from 'react';
@@ -17,7 +19,7 @@ interface Sent {
   note: string;
 }
 
-const IG = /instagram\.com\/(?:[\w.]+\/)?(?:p|reel|reels|tv)\/[\w-]{5,}/i;
+const IG = /instagram\.com\/(?:[\w.]+\/)?(?:share\/(?:(?:p|reel|reels|tv)\/)?|p\/|reels?\/|tv\/)[\w-]{5,}/i;
 
 export default function InboxClient({ token }: { token: string }) {
   const [url, setUrl] = useState('');
@@ -36,7 +38,7 @@ export default function InboxClient({ token }: { token: string }) {
   }
 
   async function send() {
-    const link = url.trim();
+    const link = url.replace(/\s+/g, '');
     if (!IG.test(link)) {
       setHint('Нужна ссылка на пост или Reels из Instagram («Поделиться» → «Копировать ссылку»).');
       return;
