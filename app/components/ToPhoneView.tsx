@@ -15,12 +15,14 @@
 //   v0.1.2 (2026-11-30) — «Очистить» next to «Выбрать файлы»: empties files, cover, caption, title
 //                         and the QR (asks first if the files were not sent yet). Sent links stay
 //                         in «Последние отправки».
+//   v0.1.3 (2026-11-30) — «Память» block above «Последние отправки» (StorageUsage).
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { cleanMedia, mediaKind, type CleanResult, type MediaKind } from '@/lib/media/clean';
 import type { ShareListItem } from '@/lib/shares';
+import StorageUsage from './StorageUsage';
 
 const MAX_FILES = 20;
 const CAPTION_MAX = 2200;
@@ -499,6 +501,8 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
             </div>
           )}
         </div>
+
+        <StorageUsage visible={visible} refreshKey={recent.map((r) => r.token).join()} />
 
         <div className="rounded-xl border border-edge bg-white p-4">
           <p className="mb-2 text-sm font-medium">Последние отправки</p>

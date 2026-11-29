@@ -9,12 +9,14 @@
 //
 // Version history:
 //   v0.1.0 (2026-11-29) — initial.
+//   v0.1.1 (2026-11-30) — «Память» block (StorageUsage) under the link field.
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { cleanMedia } from '@/lib/media/clean';
 import type { InboxFile, InboxPost } from '@/lib/inbox';
+import StorageUsage from './StorageUsage';
 
 const btnCls = 'rounded-lg border border-edge bg-white px-3 py-1.5 text-sm font-medium disabled:opacity-40';
 
@@ -268,6 +270,8 @@ export default function FromPhoneView({ visible }: { visible: boolean }) {
           </div>
           <p className="mt-2 text-xs text-muted">Каждая ссылка — 1 кредит ScrapeCreators (~$0.002). Полученное хранится 7 дней.</p>
         </div>
+
+        <StorageUsage visible={visible} refreshKey={posts.map((p) => p.id + p.status).join()} />
       </div>
     </div>
   );
