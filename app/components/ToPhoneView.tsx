@@ -12,6 +12,9 @@
 // Version history:
 //   v0.1.0 (2026-11-29) — initial.
 //   v0.1.1 (2026-11-29) — became the first sub-tab of «Файлообмен» (was FileExchangeView).
+//   v0.1.2 (2026-11-30) — «Очистить» next to «Выбрать файлы»: empties files, cover, caption, title
+//                         and the QR (asks first if the files were not sent yet). Sent links stay
+//                         in «Последние отправки».
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -296,6 +299,19 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
                 Перетащи сюда или выбери · до {MAX_FILES} шт. · порядок меняется перетаскиванием · мета удаляется перед загрузкой
               </p>
             </div>
+            <div className="flex gap-2">
+            {(items.length > 0 || cover || caption || title || result) && (
+              <button
+                className={btnCls}
+                disabled={busy}
+                onClick={() => {
+                  if (items.length && !result && !confirm('Очистить? Файлы ещё не отправлены.')) return;
+                  clearForm();
+                }}
+              >
+                Очистить
+              </button>
+            )}
             <label className={`${btnCls} cursor-pointer`}>
               Выбрать файлы
               <input
@@ -309,6 +325,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
                 }}
               />
             </label>
+            </div>
           </div>
 
           {items.length > 0 && (
