@@ -1,526 +1,64 @@
 // SamSpy — FileExchangeView («Файлообмен» tab)
 //
-// Photos and videos (+ an optional cover image and the post caption) → one link with a QR code.
-// Scanned on the iPhone it opens /s/<token>: «Сохранить все в Фото», «Сохранить обложку»,
-// «Скопировать подпись».
-// Before upload every file is cleaned in the browser (lib/media/clean.ts): no EXIF / GPS /
-// device / dates / XMP in photos, no location / device / software / dates in videos; images and
-// video are not re-encoded (except rotated or HEIC/WebP photos → fresh JPEG). Files get neutral
-// names (01.jpg, 02.mov …). Uploads go straight to storage (signed URLs) with a progress bar.
-// Below: recent sendings (7 days) — QR again, open, delete.
+// Two sub-tabs, switched by pills like Instagram / TikTok:
+//   «С компа на iPhone» — photos / videos / cover / caption → QR → saved on the iPhone (ToPhoneView)
+//   «С iPhone на комп»  — Instagram link pasted on the iPhone → the whole post here (FromPhoneView)
+// Both stay mounted, so picked files and the list survive switching.
 //
 // Version history:
-//   v0.1.0 (2026-11-29) — initial.
+//   v0.1.0 (2026-11-29) — initial (the whole tab was «С компа на iPhone»).
+//   v0.2.0 (2026-11-29) — sub-tabs; «С iPhone на комп» added; the first moved to ToPhoneView.
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import QRCode from 'qrcode';
-import { cleanMedia, mediaKind, type CleanResult, type MediaKind } from '@/lib/media/clean';
-import type { ShareListItem } from '@/lib/shares';
+import { useEffect, useState } from 'react';
+import ToPhoneView from './ToPhoneView';
+import FromPhoneView from './FromPhoneView';
 
-const MAX_FILES = 20;
-const CAPTION_MAX = 2200;
-
-interface Item {
-  id: string;
-  file: File;
-  kind: MediaKind;
-  url: string; // object URL for the preview
-}
-
-type Stage = { step: 'clean'; done: number; total: number } | { step: 'upload'; pct: number } | null;
-
-const btnCls = 'rounded-lg border border-edge bg-white px-4 py-2 text-sm font-medium disabled:opacity-40';
-const inputCls = 'w-full rounded-lg border border-edge bg-white px-3 py-2 text-sm outline-none focus:border-accent';
-
-let seq = 0;
-const newId = () => `f${Date.now().toString(36)}${(seq++).toString(36)}`;
-const mb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} МБ`;
-
-function put(url: string, body: Blob, type: string, onProgress: (loaded: number) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const x = new XMLHttpRequest();
-    x.open('PUT', url);
-    x.setRequestHeader('Content-Type', type);
-    x.upload.onprogress = (e) => onProgress(e.loaded);
-    x.onload = () => {
-      if (x.status >= 200 && x.status < 300) resolve();
-      else {
-        let msg = `HTTP ${x.status}`;
-        try {
-          const j = JSON.parse(x.responseText);
-          msg = j.message || j.error || msg;
-        } catch {
-          /* not JSON */
-        }
-        if (x.status === 413 || /maximum allowed size|too large/i.test(msg)) msg = 'файл больше лимита хранилища';
-        reject(new Error(msg));
-      }
-    };
-    x.onerror = () => reject(new Error('сеть оборвалась'));
-    x.send(body);
-  });
-}
+type Sub = 'to' | 'from';
+const SUBS: { id: Sub; label: string }[] = [
+  { id: 'to', label: 'С компа на iPhone' },
+  { id: 'from', label: 'С iPhone на комп' },
+];
 
 export default function FileExchangeView({ visible }: { visible: boolean }) {
-  const [items, setItems] = useState<Item[]>([]);
-  const [cover, setCover] = useState<Item | null>(null);
-  const [caption, setCaption] = useState('');
-  const [title, setTitle] = useState('');
-  const [stage, setStage] = useState<Stage>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ url: string; qr: string } | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [recent, setRecent] = useState<ShareListItem[]>([]);
-  const [shownQr, setShownQr] = useState<{ token: string; qr: string } | null>(null);
-  const [drag, setDrag] = useState(false);
-  const dragFrom = useRef<number | null>(null);
-  const busy = stage !== null;
-
-  const loadRecent = useCallback(async () => {
+  const [sub, setSub] = useState<Sub>('to');
+  useEffect(() => {
     try {
-      const r = await fetch('/api/shares?kind=files', { cache: 'no-store' });
-      const j = await r.json();
-      if (r.ok) setRecent(j.shares ?? []);
+      if (localStorage.getItem('samspy.files.sub') === 'from') setSub('from');
     } catch {
-      /* list is optional */
+      /* private mode */
     }
   }, []);
 
-  useEffect(() => {
-    if (visible) void loadRecent();
-  }, [visible, loadRecent]);
-
-  // previews are object URLs — free them when an item goes
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
-  const coverRef = useRef(cover);
-  coverRef.current = cover;
-  useEffect(
-    () => () => {
-      for (const i of itemsRef.current) URL.revokeObjectURL(i.url);
-      if (coverRef.current) URL.revokeObjectURL(coverRef.current.url);
-    },
-    []
-  );
-
-  function addFiles(list: FileList | File[]) {
-    setError(null);
-    setResult(null);
-    const add: Item[] = [];
-    const skipped: string[] = [];
-    for (const file of Array.from(list)) {
-      const kind = mediaKind(file);
-      if (!kind) {
-        skipped.push(file.name);
-        continue;
-      }
-      add.push({ id: newId(), file, kind, url: URL.createObjectURL(file) });
-    }
-    setItems((prev) => {
-      const next = [...prev, ...add];
-      if (next.length > MAX_FILES) {
-        for (const i of next.slice(MAX_FILES)) URL.revokeObjectURL(i.url);
-        setError(`Не больше ${MAX_FILES} файлов за раз — лишние не добавлены.`);
-        return next.slice(0, MAX_FILES);
-      }
-      return next;
-    });
-    if (skipped.length) setError(`Пропущены (не фото и не видео): ${skipped.join(', ')}`);
-  }
-
-  function removeItem(id: string) {
-    setItems((prev) => {
-      const it = prev.find((i) => i.id === id);
-      if (it) URL.revokeObjectURL(it.url);
-      return prev.filter((i) => i.id !== id);
-    });
-  }
-
-  function move(from: number, to: number) {
-    if (from === to) return;
-    setItems((prev) => {
-      const next = [...prev];
-      const [it] = next.splice(from, 1);
-      next.splice(to, 0, it);
-      return next;
-    });
-  }
-
-  function setCoverFile(file: File | undefined) {
-    if (!file) return;
-    if (mediaKind(file) !== 'image') {
-      setError('Обложка — это картинка (JPEG, PNG, HEIC…).');
-      return;
-    }
-    if (cover) URL.revokeObjectURL(cover.url);
-    setCover({ id: newId(), file, kind: 'image', url: URL.createObjectURL(file) });
-    setResult(null);
-  }
-
-  function clearForm() {
-    for (const i of items) URL.revokeObjectURL(i.url);
-    if (cover) URL.revokeObjectURL(cover.url);
-    setItems([]);
-    setCover(null);
-    setCaption('');
-    setTitle('');
-    setResult(null);
-    setError(null);
-  }
-
-  async function generate() {
-    if (!items.length || busy) return;
-    setError(null);
-    setResult(null);
+  function pick(s: Sub) {
+    setSub(s);
     try {
-      // 1. metadata off, in the browser
-      const all = [...items, ...(cover ? [cover] : [])];
-      const cleaned: CleanResult[] = [];
-      for (let k = 0; k < all.length; k++) {
-        setStage({ step: 'clean', done: k, total: all.length });
-        cleaned.push(await cleanMedia(all[k].file));
-      }
-      const files = cleaned.slice(0, items.length);
-      const coverClean = cover ? cleaned[cleaned.length - 1] : null;
-
-      // 2. a share with signed upload URLs
-      setStage({ step: 'upload', pct: 0 });
-      const res = await fetch('/api/shares', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          kind: 'files',
-          title: title.trim() || `Файлы ${new Date().toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`,
-          caption: caption.trim() || null,
-          exts: files.map((f) => f.ext),
-          cover: coverClean?.ext ?? null,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
-      const jobs: { url: string; blob: Blob; type: string; name: string }[] = (data.uploads as { url: string }[]).map((u, i) => ({
-        url: u.url,
-        blob: files[i].blob,
-        type: files[i].type,
-        name: `файл ${i + 1}`,
-      }));
-      if (data.cover && coverClean) jobs.push({ url: data.cover.url, blob: coverClean.blob, type: coverClean.type, name: 'обложка' });
-
-      // 3. upload, 3 at a time, one progress bar by bytes
-      const total = jobs.reduce((s, j) => s + j.blob.size, 0) || 1;
-      const sent = new Array(jobs.length).fill(0);
-      const tick = () => setStage({ step: 'upload', pct: Math.round((sent.reduce((a, b) => a + b, 0) / total) * 100) });
-      let next = 0;
-      await Promise.all(
-        Array.from({ length: Math.min(3, jobs.length) }, async () => {
-          while (next < jobs.length) {
-            const k = next++;
-            const j = jobs[k];
-            try {
-              await put(j.url, j.blob, j.type, (n) => {
-                sent[k] = n;
-                tick();
-              });
-            } catch (e) {
-              throw new Error(`${j.name} (${mb(j.blob.size)}): ${(e as Error).message}`);
-            }
-            sent[k] = j.blob.size;
-            tick();
-          }
-        })
-      );
-
-      const url = `${window.location.origin}/s/${data.token}`;
-      setResult({ url, qr: await QRCode.toDataURL(url, { width: 360, margin: 1 }) });
-      void loadRecent();
-    } catch (e) {
-      setError(`Не получилось: ${(e as Error).message}`);
-      void loadRecent();
-    } finally {
-      setStage(null);
-    }
-  }
-
-  async function copyLink(url: string) {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
+      localStorage.setItem('samspy.files.sub', s);
     } catch {
-      /* no clipboard */
+      /* private mode */
     }
   }
-
-  async function showQr(token: string) {
-    if (shownQr?.token === token) return setShownQr(null);
-    const url = `${window.location.origin}/s/${token}`;
-    setShownQr({ token, qr: await QRCode.toDataURL(url, { width: 300, margin: 1 }) });
-  }
-
-  async function removeShare(token: string) {
-    if (!confirm('Удалить эту отправку? Ссылка и файлы пропадут.')) return;
-    await fetch(`/api/s/${token}`, { method: 'DELETE' });
-    if (shownQr?.token === token) setShownQr(null);
-    void loadRecent();
-  }
-
-  const photos = items.filter((i) => i.kind === 'image').length;
-  const videos = items.length - photos;
-  const totalSize = items.reduce((s, i) => s + i.file.size, 0) + (cover?.file.size ?? 0);
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
-      {/* ---------------- left: files, cover, caption ---------------- */}
-      <div className="space-y-5">
-        <div
-          onDragOver={(e) => {
-            if (dragFrom.current !== null) return;
-            e.preventDefault();
-            setDrag(true);
-          }}
-          onDragLeave={() => setDrag(false)}
-          onDrop={(e) => {
-            if (dragFrom.current !== null) return;
-            e.preventDefault();
-            setDrag(false);
-            if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
-          }}
-          className={`rounded-xl border-2 border-dashed p-4 transition ${drag ? 'border-accent bg-accent/5' : 'border-edge bg-white'}`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-sm font-medium">Фото и видео поста</p>
-              <p className="text-xs text-muted">
-                Перетащи сюда или выбери · до {MAX_FILES} шт. · порядок меняется перетаскиванием · мета удаляется перед загрузкой
-              </p>
-            </div>
-            <label className={`${btnCls} cursor-pointer`}>
-              Выбрать файлы
-              <input
-                type="file"
-                multiple
-                accept="image/*,video/*,.mov,.heic"
-                className="hidden"
-                onChange={(e) => {
-                  if (e.target.files) addFiles(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-            </label>
-          </div>
-
-          {items.length > 0 && (
-            <>
-              <div className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5">
-                {items.map((it, i) => (
-                  <div
-                    key={it.id}
-                    draggable={!busy}
-                    onDragStart={(e) => {
-                      dragFrom.current = i;
-                      e.dataTransfer.effectAllowed = 'move';
-                    }}
-                    onDragEnd={() => (dragFrom.current = null)}
-                    onDragOver={(e) => {
-                      if (dragFrom.current === null) return;
-                      e.preventDefault();
-                    }}
-                    onDrop={(e) => {
-                      if (dragFrom.current === null) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      move(dragFrom.current, i);
-                      dragFrom.current = null;
-                    }}
-                    className="group relative aspect-[3/4] cursor-grab overflow-hidden rounded-lg border border-edge bg-gray-100"
-                  >
-                    {it.kind === 'video' ? (
-                      <video src={it.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-                    ) : (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={it.url} alt="" className="h-full w-full object-cover" />
-                    )}
-                    <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[11px] text-white">
-                      {String(i + 1).padStart(2, '0')}
-                      {it.kind === 'video' ? ' ▶' : ''}
-                    </span>
-                    <span className="absolute bottom-1.5 left-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white">
-                      {mb(it.file.size)}
-                    </span>
-                    {!busy && (
-                      <button
-                        onClick={() => removeItem(it.id)}
-                        title="Убрать"
-                        className="absolute right-1.5 top-1.5 hidden h-6 w-6 items-center justify-center rounded-full border border-edge bg-white text-xs text-muted hover:text-gray-900 group-hover:flex"
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-              <p className="mt-2 text-xs text-muted">
-                {[photos ? `${photos} фото` : '', videos ? `${videos} видео` : ''].filter(Boolean).join(' + ')} · {mb(totalSize)}
-              </p>
-            </>
-          )}
-        </div>
-
-        {/* cover */}
-        <div
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            setCoverFile(e.dataTransfer.files[0]);
-          }}
-          className="flex items-center gap-4 rounded-xl border border-edge bg-white p-4"
-        >
-          <div className="flex h-24 w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-dashed border-edge bg-gray-50 text-xs text-muted">
-            {cover ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={cover.url} alt="" className="h-full w-full object-cover" />
-            ) : (
-              'нет'
-            )}
-          </div>
-          <div className="flex-1">
-            <p className="text-sm font-medium">Обложка <span className="font-normal text-muted">— необязательно</span></p>
-            <p className="text-xs text-muted">Отдельная картинка: на телефоне сохраняется своей кнопкой, чтобы выбрать её обложкой в Instagram.</p>
-            <div className="mt-2 flex gap-2">
-              <label className={`${btnCls} cursor-pointer`}>
-                {cover ? 'Заменить' : 'Выбрать'}
-                <input
-                  type="file"
-                  accept="image/*,.heic"
-                  className="hidden"
-                  onChange={(e) => {
-                    setCoverFile(e.target.files?.[0]);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-              {cover && (
-                <button
-                  className={btnCls}
-                  disabled={busy}
-                  onClick={() => {
-                    URL.revokeObjectURL(cover.url);
-                    setCover(null);
-                  }}
-                >
-                  Убрать
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* caption */}
-        <div className="rounded-xl border border-edge bg-white p-4">
-          <div className="mb-2 flex items-center justify-between">
-            <p className="text-sm font-medium">Подпись к посту</p>
-            <span className={`text-xs ${caption.length > CAPTION_MAX ? 'text-red-600' : 'text-muted'}`}>
-              {caption.length} / {CAPTION_MAX}
-            </span>
-          </div>
-          <textarea
-            value={caption}
-            onChange={(e) => setCaption(e.target.value)}
-            rows={6}
-            placeholder="Текст, который на телефоне скопируется одной кнопкой"
-            className={`${inputCls} resize-y leading-snug`}
-          />
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="Название для себя (необязательно) — видно в списке и на телефоне"
-            className={`${inputCls} mt-3`}
-          />
-        </div>
-      </div>
-
-      {/* ---------------- right: QR + recent ---------------- */}
-      <div className="space-y-5">
-        <div className="rounded-xl border border-edge bg-white p-4">
+    <div>
+      <div className="mb-5 flex gap-2">
+        {SUBS.map((s) => (
           <button
-            onClick={() => void generate()}
-            disabled={!items.length || busy || caption.length > CAPTION_MAX}
-            className="h-12 w-full rounded-xl bg-accent text-base font-semibold text-white disabled:opacity-50"
+            key={s.id}
+            onClick={() => pick(s.id)}
+            className={`rounded-full px-4 py-1.5 text-sm font-medium transition ${
+              sub === s.id ? 'bg-accent text-white' : 'border border-edge bg-white text-muted hover:text-gray-900'
+            }`}
           >
-            {stage?.step === 'clean'
-              ? `Чищу мету ${stage.done + 1}/${stage.total}…`
-              : stage?.step === 'upload'
-                ? `Загружаю… ${stage.pct}%`
-                : 'Сгенерировать QR'}
+            {s.label}
           </button>
-          {stage?.step === 'upload' && (
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-gray-100">
-              <div className="h-full bg-accent transition-all" style={{ width: `${stage.pct}%` }} />
-            </div>
-          )}
-          {!items.length && <p className="mt-2 text-xs text-muted">Добавь хотя бы один файл.</p>}
-          {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
-
-          {result && (
-            <div className="mt-4 text-center">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={result.qr} alt="QR" className="mx-auto w-64" />
-              <p className="mt-2 text-xs text-muted">Наведи камеру айфона на код и открой ссылку</p>
-              <div className="mt-3 flex gap-2">
-                <button className={`${btnCls} flex-1`} onClick={() => void copyLink(result.url)}>
-                  {copied ? '✓ Скопировано' : 'Скопировать ссылку'}
-                </button>
-                <a className={`${btnCls} flex-1 text-center`} href={result.url} target="_blank" rel="noreferrer">
-                  Открыть
-                </a>
-              </div>
-              <button className="mt-3 text-sm text-accent hover:underline" onClick={clearForm}>
-                Новая отправка
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-xl border border-edge bg-white p-4">
-          <p className="mb-2 text-sm font-medium">Последние отправки</p>
-          {!recent.length && <p className="text-xs text-muted">Пока пусто. Отправки удаляются сами через 7 дней.</p>}
-          <ul className="divide-y divide-edge">
-            {recent.map((r) => {
-              const left = Math.max(0, Math.ceil((new Date(r.expires_at).getTime() - Date.now()) / 86_400_000));
-              return (
-                <li key={r.token} className="py-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-sm">{r.title || 'Файлы'}</p>
-                      <p className="text-xs text-muted">
-                        {[r.photos ? `${r.photos} фото` : '', r.videos ? `${r.videos} видео` : '', r.cover ? 'обложка' : '', r.caption ? 'подпись' : '']
-                          .filter(Boolean)
-                          .join(' · ')}{' '}
-                        · ещё {left} дн.
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 gap-1">
-                      <button className="rounded-md border border-edge px-2 py-1 text-xs" onClick={() => void showQr(r.token)}>
-                        QR
-                      </button>
-                      <a className="rounded-md border border-edge px-2 py-1 text-xs" href={`/s/${r.token}`} target="_blank" rel="noreferrer">
-                        Открыть
-                      </a>
-                      <button className="rounded-md border border-edge px-2 py-1 text-xs text-red-600" onClick={() => void removeShare(r.token)}>
-                        ✕
-                      </button>
-                    </div>
-                  </div>
-                  {shownQr?.token === r.token && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={shownQr.qr} alt="QR" className="mx-auto mt-2 w-56" />
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+        ))}
+      </div>
+      <div className={sub === 'to' ? '' : 'hidden'}>
+        <ToPhoneView visible={visible && sub === 'to'} />
+      </div>
+      <div className={sub === 'from' ? '' : 'hidden'}>
+        <FromPhoneView visible={visible && sub === 'from'} />
       </div>
     </div>
   );
