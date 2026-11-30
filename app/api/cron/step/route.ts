@@ -1,4 +1,4 @@
-// SamSpy — POST /api/cron/step?kind=analysis|carousels|plan&id=…
+// SamSpy — POST /api/cron/step?kind=analysis|carousels|plan|screen&id=…
 // Background worker entry: Supabase (pg_cron → public.samspy_tick() → pg_net) calls it every
 // 20 s for each unfinished job, so jobs finish without an open tab. One call = one ~40 s step of
 // that job (same functions the tabs call). Auth: x-worker-secret header (see lib/worker.ts);
@@ -6,6 +6,8 @@
 //
 // Version history:
 //   v0.1.0 (2026-11-23) — initial.
+//   v0.2.0 (2026-11-30) — kind 'screen': text on screen of queued reels (lib/analysis/screen.ts);
+//                         its id is ignored.
 
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase';
@@ -13,6 +15,7 @@ import { workerAuthorized } from '@/lib/worker';
 import { stepAnalysis } from '@/lib/analysis/pipeline';
 import { stepJob } from '@/lib/carousels/pipeline';
 import { stepPlan } from '@/lib/plan/pipeline';
+import { stepScreen } from '@/lib/analysis/screen';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300; // AI steps of «Анализ» / «План» can be slow
@@ -21,6 +24,7 @@ const STEPS = {
   analysis: stepAnalysis,
   carousels: stepJob,
   plan: stepPlan,
+  screen: (sb: ReturnType<typeof createServiceClient>) => stepScreen(sb),
 } as const;
 
 export async function POST(req: Request) {
