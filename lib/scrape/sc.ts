@@ -16,6 +16,8 @@
 //   v0.1.1 (2026-11-23) — pinned posts: the feed does not always flag them, so on the first page
 //                         a post among the first 3 that is older than a post below it is pinned.
 //   v0.1.2 (2026-11-27) — every answered call counts 1 credit in ai_usage (lib/usage.ts).
+//   v0.2.0 (2026-11-30) — scReelsPage: the Reels tab (/v1/instagram/user/reels), for reels kept
+//                         out of the profile grid.
 
 import { addUsage } from '@/lib/usage';
 
@@ -240,6 +242,25 @@ export async function scPostsPage(handle: string, cursor?: string | null, opts?:
   const items: IgPost[] = (Array.isArray(body?.items) ? body.items : []).filter((m: any) => m?.code).map(fromFeed);
   if (!cursor) markPinned(items);
   const next = body?.more_available !== false && body?.next_max_id ? String(body.next_max_id) : null;
+  return { items, next };
+}
+
+/**
+ * The Reels tab, newest first, ~12 a page (1 credit). Finds reels that are not in the profile
+ * grid («показывать в сетке» off, trial reels). No captions here — /v1/instagram/post has them.
+ */
+export async function scReelsPage(handle: string, cursor?: string | null, opts?: CallOpts): Promise<PostsPage> {
+  const params: Record<string, string> = { handle };
+  if (cursor) params.max_id = cursor;
+  const body = await scGet<any>('/v1/instagram/user/reels', params, opts);
+  const raw: any[] = Array.isArray(body?.items) ? body.items : Array.isArray(body?.reels) ? body.reels : [];
+  const items: IgPost[] = raw
+    .map((it) => it?.media ?? it)
+    .filter((m) => m?.code)
+    .map((m) => ({ ...fromFeed(m), type: 'Video' as const, productType: m.product_type ?? 'clips', caption: m.caption?.text ?? undefined }));
+  const paging = body?.paging_info ?? body;
+  const maxId = paging?.max_id ?? body?.max_id;
+  const next = paging?.more_available !== false && maxId ? String(maxId) : null;
   return { items, next };
 }
 

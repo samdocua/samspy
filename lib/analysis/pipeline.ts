@@ -76,6 +76,10 @@
 //   v0.6.6 (2026-11-27) — what every step spends (Claude, OpenAI, ScrapeCreators) goes to ai_usage;
 //                         a passing database error (statement timeout…) in a non-AI step is retried
 //                         up to 5 times instead of failing the job.
+//   v0.7.0 (2026-11-30) — after the grid feed the Reels tab is read too (stepReelsTab): reels kept
+//                         out of the grid are added (2 pages with nothing new → stop), a big tab
+//                         asks for a limit like a big feed; captions of the top 200 of them are
+//                         read one by one (the tab has none). A failing tab does not fail the job.
 
 import { usageStep, withUsage } from '@/lib/usage';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -104,7 +108,7 @@ import {
   transcribe,
   type PostForAI,
 } from './ai';
-import { scCommentsPage, scEnabled, ScFatal, ScNotFound, scPost, scPostsPage, scProfile } from '@/lib/scrape/sc';
+import { scCommentsPage, scEnabled, ScFatal, ScNotFound, scPost, scPostsPage, scProfile, scReelsPage } from '@/lib/scrape/sc';
 import { topWinners } from './winners';
 import { cardSummary, computeStats, groupStats, hasCta, metricOf, ratioOf } from './stats';
 import type {
@@ -145,6 +149,8 @@ const COMMENT_ROUNDS = 3; // comments of one post: rounds of 3 tries before it i
 const RETRY_GAP_MS = 20_000; // pause before the next round grows with each failure
 const SC_COMMENT_PAGE = 12;
 const SC_CONCURRENCY = 3;
+const REELS_IDLE_PAGES = 2; // Reels-tab pages with nothing new before it stops (the grid had them)
+const REELS_CAPTIONS = envNum('ANALYSIS_REELS_CAPTIONS', 200, 0, 1000); // captions read for Reels-tab reels
 // big accounts: ask before a full collection
 export const CONFIRM_ABOVE = 500; // posts a year
 export const LIMIT_ALL = envNum('ANALYSIS_MAX_ALL', 10_000, 500, 20_000); // «весь год» cap
@@ -435,6 +441,10 @@ async function stepFetch(sb: SupabaseClient, job: AnalysisJob, deadline: number)
       }
       await saveFetch(sb, job);
     }
+    if (f.done) {
+      const r = await stepReelsTab(sb, job, deadline);
+      if (r !== 'save') return r;
+    }
   } catch (e) {
     if (e instanceof ScFatal) {
       await failJob(sb, job.id, e.message);
@@ -446,6 +456,15 @@ async function stepFetch(sb: SupabaseClient, job: AnalysisJob, deadline: number)
     }
     f.fails += 1;
     f.last_error = errMsg(e);
+    if (f.fails >= FEED_ROUNDS && f.done && f.reels) {
+      // the grid is in; the Reels tab / its captions keep failing — go on without the rest
+      f.reels.done = true;
+      f.reels.captions_done = true;
+      f.fails = 0;
+      f.retry_at = undefined;
+      await saveFetch(sb, job);
+      return 'save';
+    }
     if (f.fails >= FEED_ROUNDS) {
       f.fails = 0;
       f.retry_at = undefined;
@@ -462,7 +481,110 @@ async function stepFetch(sb: SupabaseClient, job: AnalysisJob, deadline: number)
     await saveFetch(sb, job);
     return 'apify';
   }
-  return f.done ? 'save' : 'apify';
+  return f.done && f.reels?.done && f.reels.captions_done ? 'save' : 'apify';
+}
+
+/**
+ * After the grid feed: the Reels tab (reels kept out of the grid — the grid of some creators holds
+ * 3 posts while the tab holds hundreds). New reels are saved like feed posts; 2 pages in a row
+ * with nothing new end it (the grid had them all — ~2 extra credits on ordinary accounts). The tab
+ * has no captions, so they are read one by one (/v1/instagram/post) for the top REELS_CAPTIONS
+ * of those reels by likes. Errors go to the caller's retry rounds; the state resumes.
+ */
+async function stepReelsTab(sb: SupabaseClient, job: AnalysisJob, deadline: number): Promise<AnalysisStatus> {
+  const f = job.scrape!;
+  const r = (f.reels ??= { pages: 0, added: 0, idle: 0, captions: 0 });
+  const until = deadline - 3_000;
+  const sinceMs = new Date(f.since).getTime();
+  const limit = f.limit ?? MAX_POSTS;
+
+  while (!r.done && Date.now() < deadline - 6_000) {
+    if (f.posts >= limit) {
+      r.done = true;
+      break;
+    }
+    let page: Awaited<ReturnType<typeof scReelsPage>>;
+    try {
+      page = await scReelsPage(job.username, r.cursor, { until });
+    } catch (e) {
+      if (!(e instanceof ScNotFound)) throw e;
+      r.done = true; // no Reels tab answer for this account — the grid is all there is
+      break;
+    }
+    r.pages += 1;
+    r.cursor = page.next;
+    const inPeriod = page.items.filter((it) => !it.timestamp || new Date(it.timestamp).getTime() >= sinceMs);
+    let fresh = inPeriod;
+    if (inPeriod.length) {
+      const { data: have } = await sb
+        .from('analysis_posts')
+        .select('shortcode')
+        .eq('job_id', job.id)
+        .in('shortcode', inPeriod.map((it) => it.shortCode!));
+      const known = new Set((have ?? []).map((h: { shortcode: string }) => h.shortcode));
+      fresh = inPeriod.filter((it) => !known.has(it.shortCode!)).slice(0, Math.max(0, limit - f.posts));
+    }
+    if (fresh.length) {
+      await upsertPosts(sb, postRows(job, fresh));
+      f.posts += fresh.length;
+      r.added += fresh.length;
+      r.idle = 0;
+    } else r.idle += 1;
+    f.fails = 0;
+    f.retry_at = undefined;
+    f.last_error = undefined;
+    const last = page.items[page.items.length - 1];
+    const pastPeriod = !!last?.timestamp && new Date(last.timestamp).getTime() < sinceMs;
+    if (!page.next || !page.items.length || pastPeriod || r.idle >= REELS_IDLE_PAGES || f.posts >= limit) r.done = true;
+    // full collection that the grid did not make big: the Reels tab can — ask for a limit
+    if (job.mode === 'full' && f.limit == null && r.pages === 1 && !r.done) {
+      const est = estimateYear(page.items, sinceMs, null);
+      const year = f.posts - fresh.length + est.year;
+      if (year > CONFIRM_ABOVE) {
+        f.estimate = { year, per_day: +(year / 365).toFixed(1), total: f.profile?.postsCount ?? null, exact: false };
+        await saveFetch(sb, job);
+        return 'confirm';
+      }
+    }
+    await saveFetch(sb, job);
+  }
+  if (!r.done) return 'apify';
+
+  // captions of the strongest Reels-tab reels (the tab has none; null = not read yet)
+  while (!r.captions_done && Date.now() < deadline - 8_000) {
+    const want = REELS_CAPTIONS - r.captions;
+    if (want <= 0 || !r.added) {
+      r.captions_done = true;
+      break;
+    }
+    const { data: todo } = await sb
+      .from('analysis_posts')
+      .select('id,url,shortcode')
+      .eq('job_id', job.id)
+      .eq('kind', 'reel')
+      .is('caption', null)
+      .order('likes', { ascending: false, nullsFirst: false })
+      .limit(Math.min(want, SC_CONCURRENCY * 2));
+    if (!todo?.length) {
+      r.captions_done = true;
+      break;
+    }
+    await Promise.all(
+      todo.map(async (p: { id: string; url: string; shortcode: string }) => {
+        let caption = '';
+        try {
+          caption = (await scPost(p.url || `https://www.instagram.com/p/${p.shortcode}/`, { until })).caption ?? '';
+        } catch (e) {
+          if (e instanceof ScFatal) throw e;
+          // '' = tried; the post stays without a caption
+        }
+        await sb.from('analysis_posts').update({ caption, has_cta: hasCta(caption) }).eq('id', p.id);
+      })
+    );
+    r.captions += todo.length;
+    await saveFetch(sb, job);
+  }
+  return r.captions_done ? 'save' : 'apify';
 }
 
 /** Posts a year from the first feed page (12 newest): rate since the 12th post × 365. */
@@ -1442,6 +1564,9 @@ async function progressOf(sb: SupabaseClient, job: AnalysisJob): Promise<string 
     if (!f) return job.mode === 'update' ? 'Apify собирает новые посты…' : 'Apify собирает профиль и посты за год…';
     const what = job.mode === 'update' ? 'новые посты' : 'посты за год';
     const retry = f.fails ? ` · не ответил, повтор ${f.fails} из ${FEED_ROUNDS - 1}…` : '';
+    const r = f.reels;
+    if (f.done && r && !r.done) return `Дочитываю вкладку Reels: +${r.added} рилсов не из сетки (всего ${f.posts})${retry}`;
+    if (f.done && r?.done && !r.captions_done) return `Читаю подписи рилсов из вкладки Reels: ${r.captions} из ${Math.min(r.added, REELS_CAPTIONS)}${retry}`;
     return f.profile ? `Собираю ${what}: ${f.posts}${retry}` : `Собираю профиль…${retry}`;
   }
   if (job.status === 'save') return 'Сохраняю посты…';
