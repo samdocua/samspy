@@ -11,6 +11,7 @@
 // Version history:
 //   v0.1.0 (2026-11-22) — initial.
 //   v0.3.0 (2026-11-22) — comments run; latestComments / slide URLs in the post item.
+//   v0.3.1 (2026-11-30) — PostItem.music.
 
 import { getRun, RUN_FAILED, type ApifyRun } from '@/lib/carousels/apify';
 
@@ -87,6 +88,7 @@ export interface ProfileItem {
 }
 
 export interface PostItem {
+  music?: string | null; // the sound (ScrapeCreators shapes only)
   type?: string; // Image | Video | Sidecar
   productType?: string; // clips | feed | carousel_container | igtv
   shortCode?: string;

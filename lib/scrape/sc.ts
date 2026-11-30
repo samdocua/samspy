@@ -18,6 +18,9 @@
 //   v0.1.2 (2026-11-27) — every answered call counts 1 credit in ai_usage (lib/usage.ts).
 //   v0.2.0 (2026-11-30) — scReelsPage: the Reels tab (/v1/instagram/user/reels), for reels kept
 //                         out of the profile grid.
+//   v0.3.0 (2026-11-30) — IgPost.music: the reel's sound («трек — исполнитель», or «Оригинальный звук ·
+//                         @автор»), from clips_metadata / music_metadata (feed and Reels tab) and
+//                         clips_music_attribution_info (single post).
 
 import { addUsage } from '@/lib/usage';
 
@@ -126,6 +129,8 @@ export interface IgPost {
   displayUrl?: string;
   videoUrl?: string;
   childPosts?: { displayUrl?: string; type?: string; videoUrl?: string }[];
+  /** the sound: «song — artist» or «Оригинальный звук · @user»; null = none found */
+  music?: string | null;
   latestComments?: IgComment[];
   isPinned?: boolean;
   ownerUsername?: string;
@@ -137,6 +142,25 @@ const n = (v: any): number | null => (typeof v === 'number' && Number.isFinite(v
 const iso = (sec: any): string | undefined => (typeof sec === 'number' ? new Date(sec * 1000).toISOString() : undefined);
 const firstCandidate = (m: any): string | undefined => m?.image_versions2?.candidates?.[0]?.url;
 const postUrl = (code: string) => `https://www.instagram.com/p/${code}/`;
+
+/** The sound of a reel / post with music, from whichever shape the answer has. */
+function musicOf(m: any): string | null {
+  const cm = m?.clips_metadata ?? {};
+  const mi = cm.music_info?.music_asset_info ?? m?.music_metadata?.music_info?.music_asset_info;
+  if (mi?.title) return [mi.title, mi.display_artist].filter(Boolean).join(' — ');
+  const os = cm.original_sound_info;
+  if (os) {
+    const who = os.ig_artist?.username ?? os.original_audio_title?.match(/@?([\w.]+)/)?.[1];
+    const title = os.original_audio_title && !/^original audio$/i.test(os.original_audio_title) ? os.original_audio_title : null;
+    return title && who && !title.includes(who) ? `${title} · @${who}` : title ?? (who ? `Оригинальный звук · @${who}` : 'Оригинальный звук');
+  }
+  const ca = m?.clips_music_attribution_info;
+  if (ca) {
+    if (ca.uses_original_audio) return `Оригинальный звук${ca.artist_name ? ` · @${ca.artist_name}` : ''}`;
+    if (ca.song_name) return [ca.song_name, ca.artist_name].filter(Boolean).join(' — ');
+  }
+  return null;
+}
 
 /** One item of /v2/instagram/user/posts (private-API media shape). */
 function fromFeed(m: any): IgPost {
@@ -163,6 +187,7 @@ function fromFeed(m: any): IgPost {
           videoUrl: c.video_versions?.[0]?.url,
         }))
       : undefined,
+    music: musicOf(m),
     isPinned:
       (Array.isArray(m.timeline_pinned_user_ids) && m.timeline_pinned_user_ids.length > 0) || !!m.is_pinned,
     ownerUsername: m.user?.username ?? m.owner?.username,
@@ -195,6 +220,7 @@ function fromWeb(m: any): IgPost {
       type: e.node?.is_video ? 'Video' : 'Image',
       videoUrl: e.node?.video_url ?? undefined,
     })),
+    music: musicOf(m),
     latestComments: comments.map((e: any) => ({
       postUrl: postUrl(code),
       text: e.node?.text,
