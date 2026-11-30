@@ -80,6 +80,7 @@
 //                         out of the grid are added (2 pages with nothing new → stop), a big tab
 //                         asks for a limit like a big feed; captions of the top 200 of them are
 //                         read one by one (the tab has none). A failing tab does not fail the job.
+//   v0.7.1 (2026-11-30) — posts keep their sound (music: «трек — исполнитель» / «Оригинальный звук»).
 
 import { usageStep, withUsage } from '@/lib/usage';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -874,6 +875,7 @@ function postRows(job: AnalysisJob, items: PostItem[]) {
       has_cta: hasCta(it.caption),
       display_url: it.displayUrl ?? it.images?.[0] ?? null,
       video_url: it.videoUrl ?? null,
+      music: it.music ?? null,
       slide_urls:
         kind === 'carousel'
           ? (it.childPosts?.map((c) => c.displayUrl).filter((u): u is string => !!u) ?? it.images ?? []).slice(0, 20)
