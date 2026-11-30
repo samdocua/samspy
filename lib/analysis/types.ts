@@ -17,6 +17,7 @@
 //                         (all slides of the top 200 carousels, covers of the rest), then re-tag.
 //   v0.6.2 (2026-11-26) — FetchState.tag_skipped.
 //   v0.6.3 (2026-11-26) — slides.tried.
+//   v0.7.0 (2026-11-30) — FetchState.reels: the Reels tab read after the grid feed (+ captions).
 
 export type AnalysisStatus =
   | 'confirm'
@@ -73,6 +74,16 @@ export interface FetchState {
     tried?: string[]; // strongest carousels already read in full this run (never read twice)
     refresh?: { cursor?: string | null; pages: number; done?: boolean }; // fresh links from the feed
     top?: string[]; // ids of the strongest carousels (read in full), picked once per run
+  };
+  /** the Reels tab, read after the grid feed: reels kept out of the grid; captions of the top */
+  reels?: {
+    cursor?: string | null;
+    pages: number;
+    added: number; // reels that were not in the grid
+    idle: number; // pages in a row that brought nothing new (2 → stop: the grid had them all)
+    done?: boolean;
+    captions: number; // captions read (top reels by likes)
+    captions_done?: boolean;
   };
   done?: boolean;
   /** failed rounds of the current feed request in a row */
