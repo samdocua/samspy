@@ -8,11 +8,14 @@
 //                     bucket 'shares' under inbox/<id>/, caption and author kept
 //   listInbox()       recent received posts with public file URLs (expired ones are removed)
 //   deleteInboxPost() removes the files and the row
+//   addInboxLink() / listInboxLinks() / deleteInboxLink()  «Просто ссылка»: any link or text from the
+//                     phone, kept as is (nothing downloaded, no credits)
 //
 // Version history:
 //   v0.1.0 (2026-11-29) — initial.
 //   v0.1.1 (2026-11-29) — new Instagram share links instagram.com/share/<id> (what «Копировать
 //                         ссылку» gives now) are resolved by their redirect to /reel|p/<code>.
+//   v0.2.0 (2026-11-30) — «Просто ссылка» (table inbox_links).
 
 import { randomBytes } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -231,4 +234,36 @@ export async function listInbox(sb: SupabaseClient, limit = 40): Promise<InboxPo
 export async function deleteInboxPost(sb: SupabaseClient, id: string): Promise<void> {
   const { data } = await sb.from('inbox_posts').select('id,files').eq('id', id).maybeSingle<Pick<InboxRow, 'id' | 'files'>>();
   if (data) await removeRows(sb, [data]);
+}
+
+// --- «Просто ссылка» -------------------------------------------------------------------------
+
+export interface InboxLink {
+  id: string;
+  text: string;
+  created_at: string;
+}
+
+export async function addInboxLink(sb: SupabaseClient, raw: string): Promise<InboxLink> {
+  const text = raw.trim().slice(0, 2000);
+  if (!text) throw new Error('Пусто — вставь ссылку или текст.');
+  const { data, error } = await sb.from('inbox_links').insert({ text }).select('id,text,created_at').single<InboxLink>();
+  if (error || !data) throw new Error(error?.message ?? 'не удалось сохранить');
+  return data;
+}
+
+export async function listInboxLinks(sb: SupabaseClient, limit = 30): Promise<InboxLink[]> {
+  await sb.from('inbox_links').delete().lt('expires_at', new Date().toISOString());
+  const { data, error } = await sb
+    .from('inbox_links')
+    .select('id,text,created_at')
+    .order('created_at', { ascending: false })
+    .limit(limit)
+    .returns<InboxLink[]>();
+  if (error) throw new Error(error.message);
+  return data ?? [];
+}
+
+export async function deleteInboxLink(sb: SupabaseClient, id: string): Promise<void> {
+  await sb.from('inbox_links').delete().eq('id', id);
 }

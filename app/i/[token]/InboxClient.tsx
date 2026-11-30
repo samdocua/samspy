@@ -9,6 +9,7 @@
 //   v0.1.0 (2026-11-29) — initial.
 //   v0.1.1 (2026-11-29) — accepts share links instagram.com/share/<id>; the link is trimmed of
 //                         spaces and line breaks before the check.
+//   v0.2.0 (2026-11-30) — «Просто ссылка»: any link or text (profile, site …) sent as is.
 'use client';
 
 import { useState } from 'react';
@@ -25,6 +26,42 @@ export default function InboxClient({ token }: { token: string }) {
   const [url, setUrl] = useState('');
   const [sent, setSent] = useState<Sent[]>([]);
   const [hint, setHint] = useState<string | null>(null);
+  const [plain, setPlain] = useState('');
+  const [plainNote, setPlainNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [plainBusy, setPlainBusy] = useState(false);
+
+  async function pastePlain() {
+    setPlainNote(null);
+    try {
+      const t = (await navigator.clipboard.readText()).trim();
+      if (t) setPlain(t);
+      else setPlainNote({ ok: false, text: 'Буфер пуст.' });
+    } catch {
+      setPlainNote({ ok: false, text: 'Не дали доступ к буферу — зажми поле и выбери «Вставить».' });
+    }
+  }
+
+  async function sendPlain() {
+    const text = plain.trim();
+    if (!text) return;
+    setPlainBusy(true);
+    setPlainNote(null);
+    try {
+      const res = await fetch(`/api/i/${token}/link`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+      setPlain('');
+      setPlainNote({ ok: true, text: 'На компе ✓' });
+    } catch (e) {
+      setPlainNote({ ok: false, text: (e as Error).message });
+    } finally {
+      setPlainBusy(false);
+    }
+  }
 
   async function paste() {
     setHint(null);
@@ -65,7 +102,7 @@ export default function InboxClient({ token }: { token: string }) {
   return (
     <main className="mx-auto max-w-md px-4 pb-16 pt-8">
       <h1 className="text-xl font-semibold">На комп</h1>
-      <p className="mt-1 text-sm text-muted">Вставь ссылку на пост или Reels из Instagram — он появится на компе во вкладке «Файлообмен».</p>
+      <p className="mt-1 text-sm text-muted">Пост или Reels из Instagram — скачается целиком (видео, фото, подпись) и появится на компе во вкладке «Файлообмен».</p>
 
       <textarea
         value={url}
@@ -102,6 +139,31 @@ export default function InboxClient({ token }: { token: string }) {
           ))}
         </ul>
       )}
+      <div className="mt-10 border-t border-edge pt-6">
+        <h2 className="text-lg font-semibold">Просто ссылка</h2>
+        <p className="mt-1 text-sm text-muted">Профиль, сайт, любая ссылка или текст — придёт на комп как есть, ничего не скачивается.</p>
+        <textarea
+          value={plain}
+          onChange={(e) => setPlain(e.target.value)}
+          rows={2}
+          placeholder="https://www.instagram.com/username"
+          className="mt-4 w-full resize-none rounded-xl border border-edge bg-white px-3 py-3 text-[16px] outline-none focus:border-accent"
+        />
+        <div className="mt-3 flex gap-2">
+          <button onClick={() => void pastePlain()} className="h-12 flex-1 rounded-xl border border-edge bg-white text-base font-medium">
+            Вставить из буфера
+          </button>
+          <button
+            onClick={() => void sendPlain()}
+            disabled={!plain.trim() || plainBusy}
+            className="h-12 flex-1 rounded-xl bg-gray-900 text-base font-semibold text-white disabled:opacity-50"
+          >
+            {plainBusy ? '…' : 'Отправить'}
+          </button>
+        </div>
+        {plainNote && <p className={`mt-2 text-sm ${plainNote.ok ? 'text-green-700' : 'text-red-600'}`}>{plainNote.text}</p>}
+      </div>
+
       <p className="mt-8 text-xs text-muted">Совет: «Поделиться» → «На экран Домой», чтобы открывать эту страницу одной иконкой.</p>
     </main>
   );
