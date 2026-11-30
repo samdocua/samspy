@@ -9,12 +9,14 @@
 //
 // Version history:
 //   v0.1.0 (2026-11-29) — initial.
+//   v0.2.0 (2026-11-30) — «Ссылки с айфона» above the posts: links / text sent with «Просто ссылка»
+//                         (Instagram profile shown as @name), «Скопировать», ✕.
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { cleanMedia } from '@/lib/media/clean';
-import type { InboxFile, InboxPost } from '@/lib/inbox';
+import type { InboxFile, InboxLink, InboxPost } from '@/lib/inbox';
 
 const btnCls = 'rounded-lg border border-edge bg-white px-3 py-1.5 text-sm font-medium disabled:opacity-40';
 
@@ -29,6 +31,25 @@ async function saveClean(f: InboxFile) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/** A short label: Instagram / TikTok profile → @name, other links → host + path, text as is. */
+function linkLabel(text: string): { label: string; href: string | null } {
+  const t = text.trim();
+  let u: URL | null = null;
+  try {
+    u = new URL(/^https?:\/\//i.test(t) ? t : /^[\w-]+(\.[\w-]+)+\//.test(t) ? `https://${t}` : '');
+  } catch {
+    u = null;
+  }
+  if (!u || /\s/.test(t)) return { label: t, href: null };
+  const host = u.hostname.replace(/^www\.|^m\./, '');
+  const parts = u.pathname.split('/').filter(Boolean);
+  if ((host === 'instagram.com' || host === 'threads.net') && parts.length === 1 && !['p', 'reel', 'reels', 'tv', 'stories'].includes(parts[0]))
+    return { label: `@${parts[0]} · ${host === 'instagram.com' ? 'Instagram' : 'Threads'}`, href: u.toString() };
+  if (host === 'tiktok.com' && parts[0]?.startsWith('@') && parts.length === 1) return { label: `${parts[0]} · TikTok`, href: u.toString() };
+  const path = decodeURIComponent(u.pathname.replace(/\/$/, ''));
+  return { label: `${host}${path.length > 60 ? `${path.slice(0, 60)}…` : path}`, href: u.toString() };
 }
 
 const ago = (iso: string) => {
@@ -49,6 +70,7 @@ export default function FromPhoneView({ visible }: { visible: boolean }) {
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState<string | null>(null); // file url / post id being saved
   const [copied, setCopied] = useState<string | null>(null);
+  const [links, setLinks] = useState<InboxLink[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -57,6 +79,7 @@ export default function FromPhoneView({ visible }: { visible: boolean }) {
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       setToken(j.token);
       setPosts(j.posts ?? []);
+      setLinks(j.links ?? []);
       setError(null);
     } catch (e) {
       setError(`Не загрузилось: ${(e as Error).message}`);
@@ -152,9 +175,59 @@ export default function FromPhoneView({ visible }: { visible: boolean }) {
       {/* ---------------- left: received posts ---------------- */}
       <div className="space-y-4">
         {error && <p className="text-sm text-red-600">{error}</p>}
-        {!posts.length && (
+        {links.length > 0 && (
+          <div className="rounded-xl border border-edge bg-white p-4">
+            <p className="mb-2 text-sm font-medium">Ссылки с айфона</p>
+            <ul className="divide-y divide-edge">
+              {links.map((l) => {
+                const { label, href } = linkLabel(l.text);
+                return (
+                  <li key={l.id} className="flex items-center justify-between gap-3 py-2">
+                    <div className="min-w-0">
+                      {href ? (
+                        <a href={href} target="_blank" rel="noreferrer" className="block truncate text-sm text-accent hover:underline" title={l.text}>
+                          {label}
+                        </a>
+                      ) : (
+                        <p className="whitespace-pre-wrap break-words text-sm">{label}</p>
+                      )}
+                      <p className="text-xs text-muted">{ago(l.created_at)}</p>
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                      <button
+                        className={btnCls}
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(l.text);
+                            setCopied(l.id);
+                            setTimeout(() => setCopied(null), 1500);
+                          } catch {
+                            /* no clipboard */
+                          }
+                        }}
+                      >
+                        {copied === l.id ? '✓' : 'Скопировать'}
+                      </button>
+                      <button
+                        className={`${btnCls} text-red-600`}
+                        title="Удалить"
+                        onClick={async () => {
+                          await fetch(`/api/inbox/links/${l.id}`, { method: 'DELETE' });
+                          setLinks((x) => x.filter((y) => y.id !== l.id));
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+        {!posts.length && !links.length && (
           <div className="flex min-h-[240px] items-center justify-center rounded-xl border border-edge bg-white px-8 text-center text-sm text-muted">
-            Пока ничего. Отсканируй QR айфоном, вставь ссылку на пост или Reels — он появится здесь через несколько секунд.
+            Пока ничего. Отсканируй QR айфоном и отправь пост, Reels или просто ссылку — появится здесь через несколько секунд.
           </div>
         )}
         {posts.map((p) => (
