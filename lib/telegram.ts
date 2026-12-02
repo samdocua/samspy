@@ -1,0 +1,155 @@
+// SamSpy — Telegram bot for «Файлообмен» (server only)
+//
+// One bot (token in TELEGRAM_BOT_TOKEN). On each iPhone the bot gets «/start i0002»: that chat now
+// receives what SamSpy sends to the label i0002 (table tg_chats). sendShare() sends a share of
+// «С компа на iPhone»: its photos and videos as albums of up to 10 (photos as photos — Telegram
+// re-compresses them to ≤2560 px and drops their metadata; videos as videos, untouched up to the
+// bots' 50 MB), then the cover alone, then the caption as a <pre> block (one tap copies it).
+// The webhook is checked with a secret derived from the token (no extra setting).
+//
+// Version history:
+//   v0.1.0 (2026-12-02) — initial.
+
+import { createHash } from 'crypto';
+import type { SupabaseClient } from '@supabase/supabase-js';
+
+const API = 'https://api.telegram.org';
+const MAX_BYTES = 50 * 1024 * 1024;
+
+export const tgToken = () => process.env.TELEGRAM_BOT_TOKEN || '';
+export const tgEnabled = () => !!tgToken();
+export const tgWebhookSecret = () => createHash('sha256').update(`samspy-tg:${tgToken()}`).digest('hex').slice(0, 48);
+
+export async function tg<T = unknown>(method: string, body?: Record<string, unknown> | FormData): Promise<T> {
+  const token = tgToken();
+  if (!token) throw new Error('Бот не настроен: нет TELEGRAM_BOT_TOKEN в Vercel.');
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+  const res = await fetch(`${API}/bot${token}/${method}`, {
+    method: 'POST',
+    headers: isForm ? undefined : { 'Content-Type': 'application/json' },
+    body: isForm ? (body as FormData) : JSON.stringify(body ?? {}),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(240_000),
+  });
+  const j = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string };
+  if (!j.ok) throw new Error(`Telegram ${method}: ${j.description ?? `HTTP ${res.status}`}`);
+  return j.result as T;
+}
+
+export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+export const cleanLabel = (s: string) => s.trim().replace(/^@/, '').slice(0, 40);
+
+// --- the webhook: /start <label>, /list, /stop <label> ----------------------------------------
+
+export async function handleUpdate(sb: SupabaseClient, update: any): Promise<void> {
+  const msg = update?.message;
+  const chatId: number | undefined = msg?.chat?.id;
+  const text: string = (msg?.text ?? '').trim();
+  if (!chatId || !text) return;
+  const who = msg.from?.username ? `@${msg.from.username}` : [msg.from?.first_name, msg.from?.last_name].filter(Boolean).join(' ') || null;
+  const [cmd, ...rest] = text.split(/\s+/);
+  const arg = cleanLabel(rest.join(' '));
+  const reply = (t: string) => tg('sendMessage', { chat_id: chatId, text: t, parse_mode: 'HTML' });
+  const mine = async () => {
+    const { data } = await sb.from('tg_chats').select('label').eq('chat_id', chatId).order('label');
+    return (data ?? []).map((r: { label: string }) => r.label);
+  };
+
+  if (/^\/start(@\w+)?$/i.test(cmd) || /^\/add$/i.test(cmd)) {
+    if (!arg) {
+      const have = await mine();
+      await reply(
+        'Напиши <code>/start i0002</code> — где i0002 название аккаунта в SamSpy. Этот чат будет получать то, что отправлено на этот аккаунт.' +
+          (have.length ? `\n\nСейчас этот чат: ${have.map((l) => `<b>${esc(l)}</b>`).join(', ')}` : '')
+      );
+      return;
+    }
+    if (!/^[\w.\-]{1,40}$/.test(arg)) {
+      await reply('Название — латиница, цифры, точка, дефис, подчёркивание. Например <code>/start i0002</code>');
+      return;
+    }
+    await sb.from('tg_chats').upsert({ label: arg, chat_id: chatId, tg_user: who, created_at: new Date().toISOString() });
+    await reply(`✓ Этот чат теперь <b>${esc(arg)}</b>. Отправленное из SamSpy на ${esc(arg)} придёт сюда.`);
+    return;
+  }
+  if (/^\/list$/i.test(cmd)) {
+    const have = await mine();
+    await reply(have.length ? `Этот чат: ${have.map((l) => `<b>${esc(l)}</b>`).join(', ')}` : 'Этот чат пока ни к чему не привязан. <code>/start i0002</code>');
+    return;
+  }
+  if (/^\/stop$/i.test(cmd)) {
+    const q = sb.from('tg_chats').delete().eq('chat_id', chatId);
+    await (arg ? q.eq('label', arg) : q);
+    await reply(arg ? `Отвязал <b>${esc(arg)}</b>.` : 'Отвязал все аккаунты от этого чата.');
+    return;
+  }
+  await reply('Команды: <code>/start i0002</code> — привязать аккаунт, /list — что привязано, <code>/stop i0002</code> — отвязать.');
+}
+
+// --- sending a share --------------------------------------------------------------------------
+
+interface Part {
+  url: string;
+  name: string;
+  kind: 'image' | 'video';
+  type: string;
+}
+
+async function fetchPart(p: Part): Promise<Blob> {
+  const res = await fetch(p.url, { cache: 'no-store', signal: AbortSignal.timeout(120_000) });
+  if (!res.ok) throw new Error(`${p.name}: HTTP ${res.status}`);
+  const blob = await res.blob();
+  if (blob.size > MAX_BYTES) throw new Error(`${p.name}: ${Math.round(blob.size / 1048576)} МБ — боты Telegram принимают до 50 МБ`);
+  return new Blob([await blob.arrayBuffer()], { type: p.type });
+}
+
+export async function sendShare(
+  sb: SupabaseClient,
+  label: string,
+  share: { items: Part[]; cover: Part | null; caption: string | null; title: string | null }
+): Promise<{ messages: number }> {
+  const { data: chat } = await sb.from('tg_chats').select('chat_id').eq('label', label).maybeSingle<{ chat_id: number }>();
+  if (!chat) throw new Error(`${label} не привязан: на айфоне напиши боту /start ${label}`);
+  const chatId = chat.chat_id;
+  let messages = 0;
+
+  for (let i = 0; i < share.items.length; i += 10) {
+    const group = share.items.slice(i, i + 10);
+    if (group.length === 1) {
+      const p = group[0];
+      const form = new FormData();
+      form.append('chat_id', String(chatId));
+      form.append(p.kind === 'video' ? 'video' : 'photo', await fetchPart(p), p.name);
+      if (p.kind === 'video') form.append('supports_streaming', 'true');
+      await tg(p.kind === 'video' ? 'sendVideo' : 'sendPhoto', form);
+    } else {
+      const form = new FormData();
+      form.append('chat_id', String(chatId));
+      const media = [];
+      for (let k = 0; k < group.length; k++) {
+        const p = group[k];
+        form.append(`f${k}`, await fetchPart(p), p.name);
+        media.push({ type: p.kind === 'video' ? 'video' : 'photo', media: `attach://f${k}`, ...(p.kind === 'video' ? { supports_streaming: true } : {}) });
+      }
+      form.append('media', JSON.stringify(media));
+      await tg('sendMediaGroup', form);
+    }
+    messages++;
+  }
+
+  if (share.cover) {
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    form.append('photo', await fetchPart(share.cover), share.cover.name);
+    form.append('caption', 'Обложка');
+    await tg('sendPhoto', form);
+    messages++;
+  }
+
+  if (share.caption?.trim()) {
+    await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(share.caption.trim())}</pre>`, parse_mode: 'HTML' });
+    messages++;
+  }
+  return { messages };
+}
