@@ -16,6 +16,8 @@
 //   v0.2.0 (2026-12-02) — summary message with «🗑 Удалить всё» (callback del:<send id>).
 //   v0.3.0 (2026-12-02) — photos and the cover go as documents, without Telegram's compression.
 //   v0.4.0 (2026-12-03) — «Текст на видео» as its own message before the caption; both titled.
+//   v0.4.1 (2026-12-03) — the title goes in its own small message: the text message holds only the
+//                         text, so «Копировать» on it copies nothing extra.
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -200,11 +202,13 @@ export async function sendShare(
   }
 
   if (share.overlay?.trim()) {
-    keep(await tg('sendMessage', { chat_id: chatId, text: `<b>Текст на видео / фото</b>\n<pre>${esc(share.overlay.trim())}</pre>`, parse_mode: 'HTML' }));
+    keep(await tg('sendMessage', { chat_id: chatId, text: '⬇️ <b>Текст на видео / фото</b>', parse_mode: 'HTML' }));
+    keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(share.overlay.trim())}</pre>`, parse_mode: 'HTML' }));
     messages++;
   }
   if (share.caption?.trim()) {
-    keep(await tg('sendMessage', { chat_id: chatId, text: `<b>Подпись к посту</b>\n<pre>${esc(share.caption.trim())}</pre>`, parse_mode: 'HTML' }));
+    keep(await tg('sendMessage', { chat_id: chatId, text: '⬇️ <b>Подпись к посту</b>', parse_mode: 'HTML' }));
+    keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(share.caption.trim())}</pre>`, parse_mode: 'HTML' }));
     messages++;
   }
 
