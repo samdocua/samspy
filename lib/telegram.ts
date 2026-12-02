@@ -15,6 +15,7 @@
 //   v0.1.0 (2026-12-02) — initial.
 //   v0.2.0 (2026-12-02) — summary message with «🗑 Удалить всё» (callback del:<send id>).
 //   v0.3.0 (2026-12-02) — photos and the cover go as documents, without Telegram's compression.
+//   v0.4.0 (2026-12-03) — «Текст на видео» as its own message before the caption; both titled.
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -145,7 +146,7 @@ async function fetchPart(p: Part): Promise<Blob> {
 export async function sendShare(
   sb: SupabaseClient,
   label: string,
-  share: { items: Part[]; cover: Part | null; caption: string | null; title: string | null }
+  share: { items: Part[]; cover: Part | null; caption: string | null; overlay?: string | null; title: string | null }
 ): Promise<{ messages: number }> {
   const { data: chat } = await sb.from('tg_chats').select('chat_id').eq('label', label).maybeSingle<{ chat_id: number }>();
   if (!chat) throw new Error(`${label} не привязан: на айфоне напиши боту /start ${label}`);
@@ -198,15 +199,19 @@ export async function sendShare(
     messages++;
   }
 
+  if (share.overlay?.trim()) {
+    keep(await tg('sendMessage', { chat_id: chatId, text: `<b>Текст на видео / фото</b>\n<pre>${esc(share.overlay.trim())}</pre>`, parse_mode: 'HTML' }));
+    messages++;
+  }
   if (share.caption?.trim()) {
-    keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(share.caption.trim())}</pre>`, parse_mode: 'HTML' }));
+    keep(await tg('sendMessage', { chat_id: chatId, text: `<b>Подпись к посту</b>\n<pre>${esc(share.caption.trim())}</pre>`, parse_mode: 'HTML' }));
     messages++;
   }
 
   // the summary with «🗑 Удалить всё»
   const photos = share.items.filter((p) => p.kind === 'image').length;
   const videos = share.items.length - photos;
-  const what = [photos ? `${photos} фото` : '', videos ? `${videos} видео` : '', share.cover ? 'обложка' : '', share.caption?.trim() ? 'подпись' : '']
+  const what = [photos ? `${photos} фото` : '', videos ? `${videos} видео` : '', share.cover ? 'обложка' : '', share.overlay?.trim() ? 'текст на видео' : '', share.caption?.trim() ? 'подпись' : '']
     .filter(Boolean)
     .join(', ');
   const { data: send } = await sb
