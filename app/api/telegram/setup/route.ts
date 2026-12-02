@@ -4,10 +4,12 @@
 //
 // Version history:
 //   v0.1.0 (2026-12-02) — initial.
+//   v0.2.0 (2026-12-02) — webhook also takes button presses (callback_query); an old webhook
+//                         without them counts as not set, so «Подключить бота» shows again.
 
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase';
-import { tg, tgEnabled, tgWebhookSecret } from '@/lib/telegram';
+import { TG_UPDATES, tg, tgEnabled, tgWebhookSecret } from '@/lib/telegram';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,12 +19,12 @@ async function state(origin: string) {
   if (!tgEnabled()) return { enabled: false, bot: null, webhook_ok: false, labels: data ?? [] };
   const [me, hook] = await Promise.all([
     tg<{ username: string }>('getMe'),
-    tg<{ url: string; last_error_message?: string }>('getWebhookInfo'),
+    tg<{ url: string; last_error_message?: string; allowed_updates?: string[] }>('getWebhookInfo'),
   ]);
   return {
     enabled: true,
     bot: me.username,
-    webhook_ok: hook.url === `${origin}/api/telegram/webhook`,
+    webhook_ok: hook.url === `${origin}/api/telegram/webhook` && TG_UPDATES.every((u) => (hook.allowed_updates ?? ['message']).includes(u)),
     webhook_error: hook.last_error_message ?? null,
     labels: data ?? [],
   };
@@ -42,8 +44,7 @@ export async function POST(req: Request) {
     await tg('setWebhook', {
       url: `${origin}/api/telegram/webhook`,
       secret_token: tgWebhookSecret(),
-      allowed_updates: ['message'],
-      drop_pending_updates: true,
+      allowed_updates: TG_UPDATES,
     });
     await tg('setMyCommands', {
       commands: [
