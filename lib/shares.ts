@@ -16,9 +16,11 @@
 //   v0.3.0 (2026-11-29) — «Файлообмен»: any mix of photos (jpg / png) and videos (mp4 / mov),
 //                         a separate cover image, kind 'slides' | 'files', listShares().
 //   v0.4.0 (2026-12-03) — overlay: «Текст на видео / фото», apart from the caption.
+//   v0.5.0 (2026-12-03) — account → a random famous place of its city (location) for «Add location».
 
 import { randomBytes } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { pickPlace, type PickedPlace } from '@/lib/locations';
 
 const BUCKET = 'shares';
 export const SHARE_DAYS = 7;
@@ -38,6 +40,7 @@ export interface ShareRow {
   title: string | null;
   caption: string | null;
   overlay: string | null;
+  location: PickedPlace | null;
   files: string[];
   cover: string | null;
   kind: ShareKind;
@@ -58,6 +61,7 @@ export interface SharePublic {
   title: string | null;
   caption: string | null;
   overlay: string | null;
+  location: PickedPlace | null;
   items: ShareItem[];
   cover: ShareItem | null;
   expires_at: string;
@@ -100,6 +104,8 @@ export interface CreateShareInput {
   title: string | null;
   caption?: string | null;
   overlay?: string | null;
+  /** the account it is for (i0001 …): a place of its city goes with it */
+  account?: string | null;
   kind?: ShareKind;
   /** extension of every file, in order (slides: count JPEGs instead) */
   exts?: string[];
@@ -137,6 +143,7 @@ export async function createShare(
     title: input.title?.slice(0, 120) || null,
     caption: input.caption?.trim().slice(0, 2200) || null, // Instagram's caption limit
     overlay: input.overlay?.trim().slice(0, 2200) || null,
+    location: pickPlace(input.account),
     files,
     cover: coverPath,
     expires_at,
@@ -170,6 +177,7 @@ export async function getShare(sb: SupabaseClient, token: string): Promise<Share
     title: data.title,
     caption: data.caption ?? null,
     overlay: data.overlay ?? null,
+    location: data.location ?? null,
     expires_at: data.expires_at,
     items: data.files.map((p) => item(sb, p)),
     cover: data.cover ? item(sb, data.cover) : null,
