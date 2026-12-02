@@ -6,7 +6,8 @@
 // re-compressed by Telegram to ≤2560 px), videos as videos (untouched up to the bots' 50 MB), in the
 // chosen order: each run of the same kind goes as albums of up to 10 (Telegram does not mix
 // documents and videos in one album); then the cover as a document, then the caption as a <pre>
-// block (one tap copies it). The files were cleaned of metadata before upload.
+// block (one tap copies it), then the location (a famous place of the account's city), then the
+// summary. The files were cleaned of metadata before upload.
 // The last message sums the sending up with «🗑 Удалить всё»: it deletes every message of that
 // sending from the chat (tg_sends keeps their ids; Telegram lets bots delete within 48 h).
 // The webhook is checked with a secret derived from the token (no extra setting).
@@ -20,6 +21,7 @@
 //                         text, so «Копировать» on it copies nothing extra.
 //   v0.5.0 (2026-12-03) — the location for «Add location»: a famous place of the account's city
 //                         (the sending's own if made for this account, else a random one).
+//   v0.5.1 (2026-12-03) — order: files, cover, text on video, caption, location, summary.
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -205,12 +207,6 @@ export async function sendShare(
   }
 
   const place = share.location?.account === label ? share.location : pickPlace(label);
-  if (place) {
-    keep(await tg('sendMessage', { chat_id: chatId, text: `📍 <b>Локация</b> — ${esc(place.city)}, вставь в «Add location»:`, parse_mode: 'HTML' }));
-    keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(place.name)}</pre>`, parse_mode: 'HTML' }));
-    keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(place.address)}</pre>`, parse_mode: 'HTML' }));
-    messages++;
-  }
   if (share.overlay?.trim()) {
     keep(await tg('sendMessage', { chat_id: chatId, text: '⬇️ <b>Текст на видео / фото</b>', parse_mode: 'HTML' }));
     keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(share.overlay.trim())}</pre>`, parse_mode: 'HTML' }));
@@ -222,6 +218,12 @@ export async function sendShare(
     messages++;
   }
 
+  if (place) {
+    keep(await tg('sendMessage', { chat_id: chatId, text: `📍 <b>Локация</b> — ${esc(place.city)}, вставь в «Add location»:`, parse_mode: 'HTML' }));
+    keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(place.name)}</pre>`, parse_mode: 'HTML' }));
+    keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(place.address)}</pre>`, parse_mode: 'HTML' }));
+    messages++;
+  }
   // the summary with «🗑 Удалить всё»
   const photos = share.items.filter((p) => p.kind === 'image').length;
   const videos = share.items.length - photos;
