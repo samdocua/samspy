@@ -2,9 +2,11 @@
 //
 // One bot (token in TELEGRAM_BOT_TOKEN). On each iPhone the bot gets «/start i0002»: that chat now
 // receives what SamSpy sends to the label i0002 (table tg_chats). sendShare() sends a share of
-// «С компа на iPhone»: its photos and videos as albums of up to 10 (photos as photos — Telegram
-// re-compresses them to ≤2560 px and drops their metadata; videos as videos, untouched up to the
-// bots' 50 MB), then the cover alone, then the caption as a <pre> block (one tap copies it).
+// «С компа на iPhone»: photos as documents (files byte for byte — a photo sent as a photo is
+// re-compressed by Telegram to ≤2560 px), videos as videos (untouched up to the bots' 50 MB), in the
+// chosen order: each run of the same kind goes as albums of up to 10 (Telegram does not mix
+// documents and videos in one album); then the cover as a document, then the caption as a <pre>
+// block (one tap copies it). The files were cleaned of metadata before upload.
 // The last message sums the sending up with «🗑 Удалить всё»: it deletes every message of that
 // sending from the chat (tg_sends keeps their ids; Telegram lets bots delete within 48 h).
 // The webhook is checked with a secret derived from the token (no extra setting).
@@ -12,6 +14,7 @@
 // Version history:
 //   v0.1.0 (2026-12-02) — initial.
 //   v0.2.0 (2026-12-02) — summary message with «🗑 Удалить всё» (callback del:<send id>).
+//   v0.3.0 (2026-12-02) — photos and the cover go as documents, without Telegram's compression.
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -154,36 +157,44 @@ export async function sendShare(
     for (const x of list) if (x && typeof (x as { message_id?: number }).message_id === 'number') ids.push((x as { message_id: number }).message_id);
   };
 
-  for (let i = 0; i < share.items.length; i += 10) {
-    const group = share.items.slice(i, i + 10);
-    if (group.length === 1) {
-      const p = group[0];
+  // runs of the same kind in the chosen order, each sent as albums of up to 10
+  const runs: Part[][] = [];
+  for (const p of share.items) {
+    const last = runs[runs.length - 1];
+    if (last && last[0].kind === p.kind) last.push(p);
+    else runs.push([p]);
+  }
+  for (const run of runs) {
+    for (let i = 0; i < run.length; i += 10) {
+      const group = run.slice(i, i + 10);
+      const video = group[0].kind === 'video';
       const form = new FormData();
       form.append('chat_id', String(chatId));
-      form.append(p.kind === 'video' ? 'video' : 'photo', await fetchPart(p), p.name);
-      if (p.kind === 'video') form.append('supports_streaming', 'true');
-      keep(await tg(p.kind === 'video' ? 'sendVideo' : 'sendPhoto', form));
-    } else {
-      const form = new FormData();
-      form.append('chat_id', String(chatId));
-      const media = [];
-      for (let k = 0; k < group.length; k++) {
-        const p = group[k];
-        form.append(`f${k}`, await fetchPart(p), p.name);
-        media.push({ type: p.kind === 'video' ? 'video' : 'photo', media: `attach://f${k}`, ...(p.kind === 'video' ? { supports_streaming: true } : {}) });
+      if (group.length === 1) {
+        const p = group[0];
+        form.append(video ? 'video' : 'document', await fetchPart(p), p.name);
+        if (video) form.append('supports_streaming', 'true');
+        else form.append('disable_content_type_detection', 'true');
+        keep(await tg(video ? 'sendVideo' : 'sendDocument', form));
+      } else {
+        const media = [];
+        for (let k = 0; k < group.length; k++) {
+          form.append(`f${k}`, await fetchPart(group[k]), group[k].name);
+          media.push(video ? { type: 'video', media: `attach://f${k}`, supports_streaming: true } : { type: 'document', media: `attach://f${k}` });
+        }
+        form.append('media', JSON.stringify(media));
+        keep(await tg('sendMediaGroup', form));
       }
-      form.append('media', JSON.stringify(media));
-      keep(await tg('sendMediaGroup', form));
+      messages++;
     }
-    messages++;
   }
 
   if (share.cover) {
     const form = new FormData();
     form.append('chat_id', String(chatId));
-    form.append('photo', await fetchPart(share.cover), share.cover.name);
+    form.append('document', await fetchPart(share.cover), `cover.${share.cover.name.split('.').pop() ?? 'jpg'}`);
     form.append('caption', 'Обложка');
-    keep(await tg('sendPhoto', form));
+    keep(await tg('sendDocument', form));
     messages++;
   }
 
