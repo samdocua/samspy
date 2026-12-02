@@ -7,7 +7,9 @@
 // device / dates / XMP in photos, no location / device / software / dates in videos; images and
 // video are not re-encoded (except rotated or HEIC/WebP photos → fresh JPEG). Files get neutral
 // names (01.jpg, 02.mov …). Uploads go straight to storage (signed URLs) with a progress bar.
-// Below: recent sendings (7 days) — QR again, open, delete.
+// Below: recent sendings (7 days) — QR again, open, send to Telegram, delete.
+// «Отправить в Telegram»: the same cleaned upload goes to the bot chat of the chosen account
+// (i0002 …, bound on the iPhone with «/start i0002»): albums, the cover, the caption to copy.
 //
 // Version history:
 //   v0.1.0 (2026-11-29) — initial.
@@ -15,6 +17,7 @@
 //   v0.1.2 (2026-11-30) — «Очистить» next to «Выбрать файлы»: empties files, cover, caption, title
 //                         and the QR (asks first if the files were not sent yet). Sent links stay
 //                         in «Последние отправки».
+//   v0.2.0 (2026-12-02) — «Отправить в Telegram» (account picker, bot setup button), TG in the list.
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -24,6 +27,14 @@ import type { ShareListItem } from '@/lib/shares';
 
 const MAX_FILES = 20;
 const CAPTION_MAX = 2200;
+
+interface TgInfo {
+  enabled: boolean;
+  bot: string | null;
+  webhook_ok: boolean;
+  labels: { label: string; tg_user: string | null }[];
+  error?: string;
+}
 
 interface Item {
   id: string;
@@ -73,7 +84,11 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
   const [title, setTitle] = useState('');
   const [stage, setStage] = useState<Stage>(null);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ url: string; qr: string } | null>(null);
+  const [result, setResult] = useState<{ url: string; qr: string; token: string } | null>(null);
+  const [tgInfo, setTgInfo] = useState<TgInfo | null>(null);
+  const [tgLabel, setTgLabel] = useState('');
+  const [tgBusy, setTgBusy] = useState<string | null>(null); // share token being sent
+  const [tgNote, setTgNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [recent, setRecent] = useState<ShareListItem[]>([]);
   const [shownQr, setShownQr] = useState<{ token: string; qr: string } | null>(null);
@@ -91,9 +106,64 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
     }
   }, []);
 
+  const loadTg = useCallback(async (setup = false) => {
+    try {
+      const r = await fetch('/api/telegram/setup', { method: setup ? 'POST' : 'GET', cache: 'no-store' });
+      const j = await r.json();
+      setTgInfo(r.ok ? j : { enabled: false, bot: null, webhook_ok: false, labels: [], error: j.error });
+      if (r.ok && j.labels?.length) {
+        setTgLabel((cur) => {
+          if (cur && j.labels.some((l: { label: string }) => l.label === cur)) return cur;
+          let saved = '';
+          try {
+            saved = localStorage.getItem('samspy.tg.label') ?? '';
+          } catch {
+            /* private mode */
+          }
+          return j.labels.some((l: { label: string }) => l.label === saved) ? saved : j.labels[0].label;
+        });
+      }
+    } catch {
+      /* optional */
+    }
+  }, []);
+
   useEffect(() => {
-    if (visible) void loadRecent();
-  }, [visible, loadRecent]);
+    if (visible) {
+      void loadRecent();
+      void loadTg();
+    }
+  }, [visible, loadRecent, loadTg]);
+
+  // anything changed after an upload → the next send uploads again
+  useEffect(() => {
+    setResult(null);
+  }, [items, cover, caption, title]);
+
+  async function sendTg(token: string) {
+    if (!tgLabel) return;
+    setTgBusy(token);
+    setTgNote(null);
+    try {
+      localStorage.setItem('samspy.tg.label', tgLabel);
+    } catch {
+      /* private mode */
+    }
+    try {
+      const r = await fetch('/api/telegram/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, label: tgLabel }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
+      setTgNote({ ok: true, text: `✓ Отправлено в Telegram → ${tgLabel}` });
+    } catch (e) {
+      setTgNote({ ok: false, text: `Telegram: ${(e as Error).message}` });
+    } finally {
+      setTgBusy(null);
+    }
+  }
 
   // previews are object URLs — free them when an item goes
   const itemsRef = useRef(items);
@@ -171,12 +241,18 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
     setTitle('');
     setResult(null);
     setError(null);
+    setTgNote(null);
   }
 
-  async function generate() {
+  /** Cleans and uploads the files once; then shows the QR and/or sends to Telegram. */
+  async function generate(thenTg = false) {
     if (!items.length || busy) return;
+    if (result) {
+      if (thenTg) await sendTg(result.token);
+      return;
+    }
     setError(null);
-    setResult(null);
+    setTgNote(null);
     try {
       // 1. metadata off, in the browser
       const all = [...items, ...(cover ? [cover] : [])];
@@ -236,8 +312,10 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
       );
 
       const url = `${window.location.origin}/s/${data.token}`;
-      setResult({ url, qr: await QRCode.toDataURL(url, { width: 360, margin: 1 }) });
+      setResult({ url, token: data.token, qr: await QRCode.toDataURL(url, { width: 360, margin: 1 }) });
       void loadRecent();
+      setStage(null);
+      if (thenTg) await sendTg(data.token);
     } catch (e) {
       setError(`Не получилось: ${(e as Error).message}`);
       void loadRecent();
@@ -462,7 +540,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
       <div className="space-y-5">
         <div className="rounded-xl border border-edge bg-white p-4">
           <button
-            onClick={() => void generate()}
+            onClick={() => void generate(false)}
             disabled={!items.length || busy || caption.length > CAPTION_MAX}
             className="h-12 w-full rounded-xl bg-accent text-base font-semibold text-white disabled:opacity-50"
           >
@@ -479,6 +557,67 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
           )}
           {!items.length && <p className="mt-2 text-xs text-muted">Добавь хотя бы один файл.</p>}
           {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
+
+          {/* Telegram */}
+          <div className="mt-4 border-t border-edge pt-4">
+            {!tgInfo ? null : !tgInfo.enabled ? (
+              <p className="text-xs text-muted">
+                Telegram: создай бота у @BotFather и добавь его токен в Vercel как <code>TELEGRAM_BOT_TOKEN</code>.
+                {tgInfo.error ? ` (${tgInfo.error})` : ''}
+              </p>
+            ) : !tgInfo.webhook_ok ? (
+              <button className={`${btnCls} w-full`} onClick={() => void loadTg(true)}>
+                Подключить бота @{tgInfo.bot}
+              </button>
+            ) : !tgInfo.labels.length ? (
+              <p className="text-xs text-muted">
+                На айфоне открой{' '}
+                <a className="text-accent hover:underline" href={`https://t.me/${tgInfo.bot}`} target="_blank" rel="noreferrer">
+                  @{tgInfo.bot}
+                </a>{' '}
+                и напиши <code>/start i0002</code> (название аккаунта).{' '}
+                <button className="text-accent hover:underline" onClick={() => void loadTg()}>
+                  Обновить
+                </button>
+              </p>
+            ) : (
+              <>
+                <div className="flex gap-2">
+                  <select
+                    value={tgLabel}
+                    onChange={(e) => setTgLabel(e.target.value)}
+                    className="min-w-0 flex-1 rounded-lg border border-edge bg-white px-2 text-sm"
+                    title="Аккаунт — чат на айфоне, где боту написали /start <название>"
+                  >
+                    {tgInfo.labels.map((l) => (
+                      <option key={l.label} value={l.label}>
+                        {l.label}
+                        {l.tg_user ? ` · ${l.tg_user}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={() => void generate(true)}
+                    disabled={!items.length || busy || !!tgBusy || caption.length > CAPTION_MAX}
+                    className="h-10 rounded-lg bg-[#229ED9] px-4 text-sm font-semibold text-white disabled:opacity-50"
+                  >
+                    {tgBusy ? 'Отправляю…' : 'Отправить в Telegram'}
+                  </button>
+                </div>
+                <p className="mt-1 text-xs text-muted">
+                  Новый айфон: <code>/start i0003</code> в{' '}
+                  <a className="text-accent hover:underline" href={`https://t.me/${tgInfo.bot}`} target="_blank" rel="noreferrer">
+                    @{tgInfo.bot}
+                  </a>
+                  ,{' '}
+                  <button className="text-accent hover:underline" onClick={() => void loadTg()}>
+                    обновить список
+                  </button>
+                </p>
+              </>
+            )}
+            {tgNote && <p className={`mt-2 text-sm ${tgNote.ok ? 'text-green-700' : 'text-red-600'}`}>{tgNote.text}</p>}
+          </div>
 
           {result && (
             <div className="mt-4 text-center">
@@ -525,6 +664,16 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
                       <a className="rounded-md border border-edge px-2 py-1 text-xs" href={`/s/${r.token}`} target="_blank" rel="noreferrer">
                         Открыть
                       </a>
+                      {tgInfo?.webhook_ok && !!tgLabel && (
+                        <button
+                          className="rounded-md border border-edge px-2 py-1 text-xs text-[#229ED9] disabled:opacity-40"
+                          disabled={!!tgBusy}
+                          title={`Отправить в Telegram → ${tgLabel}`}
+                          onClick={() => void sendTg(r.token)}
+                        >
+                          {tgBusy === r.token ? '…' : 'TG'}
+                        </button>
+                      )}
                       <button className="rounded-md border border-edge px-2 py-1 text-xs text-red-600" onClick={() => void removeShare(r.token)}>
                         ✕
                       </button>
