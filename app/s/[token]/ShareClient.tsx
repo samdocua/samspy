@@ -13,6 +13,7 @@
 //   v0.3.0 (2026-11-29) — «Файлообмен»: videos (player, saved with the photos), a separate
 //                         cover with «Сохранить обложку», download progress.
 //   v0.4.0 (2026-12-03) — «Текст на видео / фото» with its own «Скопировать», above the caption.
+//   v0.5.0 (2026-12-03) — «Локация» (place + address of the account's city) with copy buttons.
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -65,18 +66,25 @@ export default function ShareClient({ share }: { share: SharePublic }) {
   const [note, setNote] = useState<string | null>(null);
   const [deleted, setDeleted] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState<'caption' | 'overlay' | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
 
   const photos = share.items.filter((i) => i.kind === 'image').length;
   const videos = share.items.length - photos;
 
-  async function copyText(which: 'caption' | 'overlay') {
-    const text = (which === 'caption' ? share.caption : share.overlay) ?? '';
+  async function copyText(which: 'caption' | 'overlay' | 'place' | 'address') {
+    const text =
+      (which === 'caption'
+        ? share.caption
+        : which === 'overlay'
+          ? share.overlay
+          : which === 'place'
+            ? share.location?.name
+            : share.location?.address) ?? '';
     try {
       await navigator.clipboard.writeText(text);
     } catch {
       // older iOS without clipboard API: select the text so «Копировать» is one tap away
-      const ta = document.getElementById(`share-${which}`) as HTMLTextAreaElement | null;
+      const ta = document.getElementById(`share-${which}`) as HTMLTextAreaElement | HTMLInputElement | null;
       ta?.focus();
       ta?.select();
       return;
@@ -171,6 +179,25 @@ export default function ShareClient({ share }: { share: SharePublic }) {
         </button>
       </div>
       {note && <p className="mt-1 text-xs text-muted">{note}</p>}
+
+      {share.location && (
+        <div className="mt-3 rounded-xl border border-edge bg-white p-3">
+          <p className="mb-2 text-xs font-medium text-muted">📍 Локация — {share.location.city}, вставь в «Add location»</p>
+          {(['place', 'address'] as const).map((k) => (
+            <div key={k} className="mt-2 flex items-center gap-2">
+              <input
+                id={`share-${k}`}
+                readOnly
+                value={k === 'place' ? share.location!.name : share.location!.address}
+                className="min-w-0 flex-1 bg-transparent text-[15px] outline-none"
+              />
+              <button onClick={() => void copyText(k)} className="h-10 shrink-0 rounded-lg bg-gray-900 px-3 text-sm font-semibold text-white">
+                {copied === k ? '✓' : k === 'place' ? 'Название' : 'Адрес'}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {share.overlay && (
         <div className="mt-3 rounded-xl border border-edge bg-white p-3">

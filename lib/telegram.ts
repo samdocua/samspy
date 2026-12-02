@@ -18,9 +18,12 @@
 //   v0.4.0 (2026-12-03) — «Текст на видео» as its own message before the caption; both titled.
 //   v0.4.1 (2026-12-03) — the title goes in its own small message: the text message holds only the
 //                         text, so «Копировать» on it copies nothing extra.
+//   v0.5.0 (2026-12-03) — the location for «Add location»: a famous place of the account's city
+//                         (the sending's own if made for this account, else a random one).
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { pickPlace, type PickedPlace } from '@/lib/locations';
 
 const API = 'https://api.telegram.org';
 const MAX_BYTES = 50 * 1024 * 1024;
@@ -148,7 +151,7 @@ async function fetchPart(p: Part): Promise<Blob> {
 export async function sendShare(
   sb: SupabaseClient,
   label: string,
-  share: { items: Part[]; cover: Part | null; caption: string | null; overlay?: string | null; title: string | null }
+  share: { items: Part[]; cover: Part | null; caption: string | null; overlay?: string | null; location?: PickedPlace | null; title: string | null }
 ): Promise<{ messages: number }> {
   const { data: chat } = await sb.from('tg_chats').select('chat_id').eq('label', label).maybeSingle<{ chat_id: number }>();
   if (!chat) throw new Error(`${label} не привязан: на айфоне напиши боту /start ${label}`);
@@ -201,6 +204,13 @@ export async function sendShare(
     messages++;
   }
 
+  const place = share.location?.account === label ? share.location : pickPlace(label);
+  if (place) {
+    keep(await tg('sendMessage', { chat_id: chatId, text: `📍 <b>Локация</b> — ${esc(place.city)}, вставь в «Add location»:`, parse_mode: 'HTML' }));
+    keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(place.name)}</pre>`, parse_mode: 'HTML' }));
+    keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(place.address)}</pre>`, parse_mode: 'HTML' }));
+    messages++;
+  }
   if (share.overlay?.trim()) {
     keep(await tg('sendMessage', { chat_id: chatId, text: '⬇️ <b>Текст на видео / фото</b>', parse_mode: 'HTML' }));
     keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(share.overlay.trim())}</pre>`, parse_mode: 'HTML' }));
@@ -215,7 +225,7 @@ export async function sendShare(
   // the summary with «🗑 Удалить всё»
   const photos = share.items.filter((p) => p.kind === 'image').length;
   const videos = share.items.length - photos;
-  const what = [photos ? `${photos} фото` : '', videos ? `${videos} видео` : '', share.cover ? 'обложка' : '', share.overlay?.trim() ? 'текст на видео' : '', share.caption?.trim() ? 'подпись' : '']
+  const what = [photos ? `${photos} фото` : '', videos ? `${videos} видео` : '', share.cover ? 'обложка' : '', share.overlay?.trim() ? 'текст на видео' : '', share.caption?.trim() ? 'подпись' : '', place ? `локация (${place.name})` : '']
     .filter(Boolean)
     .join(', ');
   const { data: send } = await sb

@@ -19,6 +19,8 @@
 //                         in «Последние отправки».
 //   v0.2.0 (2026-12-02) — «Отправить в Telegram» (account picker, bot setup button), TG in the list.
 //   v0.3.0 (2026-12-03) — «Текст на видео / фото» field, apart from the post caption.
+//   v0.4.0 (2026-12-03) — the chosen account goes with the upload: the server adds a random famous
+//                         place of its city (shown on the phone page and in Telegram, not here).
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -140,7 +142,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
   // anything changed after an upload → the next send uploads again
   useEffect(() => {
     setResult(null);
-  }, [items, cover, caption, overlay, title]);
+  }, [items, cover, caption, overlay, title, tgLabel]);
 
   async function sendTg(token: string) {
     if (!tgLabel) return;
@@ -277,6 +279,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
           title: title.trim() || `Файлы ${new Date().toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`,
           caption: caption.trim() || null,
           overlay: overlay.trim() || null,
+          account: tgInfo?.labels.length ? tgLabel || null : null,
           exts: files.map((f) => f.ext),
           cover: coverClean?.ext ?? null,
         }),
