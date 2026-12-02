@@ -18,6 +18,7 @@
 //                         and the QR (asks first if the files were not sent yet). Sent links stay
 //                         in «Последние отправки».
 //   v0.2.0 (2026-12-02) — «Отправить в Telegram» (account picker, bot setup button), TG in the list.
+//   v0.3.0 (2026-12-03) — «Текст на видео / фото» field, apart from the post caption.
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -81,6 +82,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
   const [items, setItems] = useState<Item[]>([]);
   const [cover, setCover] = useState<Item | null>(null);
   const [caption, setCaption] = useState('');
+  const [overlay, setOverlay] = useState('');
   const [title, setTitle] = useState('');
   const [stage, setStage] = useState<Stage>(null);
   const [error, setError] = useState<string | null>(null);
@@ -138,7 +140,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
   // anything changed after an upload → the next send uploads again
   useEffect(() => {
     setResult(null);
-  }, [items, cover, caption, title]);
+  }, [items, cover, caption, overlay, title]);
 
   async function sendTg(token: string) {
     if (!tgLabel) return;
@@ -238,6 +240,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
     setItems([]);
     setCover(null);
     setCaption('');
+    setOverlay('');
     setTitle('');
     setResult(null);
     setError(null);
@@ -273,6 +276,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
           kind: 'files',
           title: title.trim() || `Файлы ${new Date().toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`,
           caption: caption.trim() || null,
+          overlay: overlay.trim() || null,
           exts: files.map((f) => f.ext),
           cover: coverClean?.ext ?? null,
         }),
@@ -378,7 +382,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
               </p>
             </div>
             <div className="flex gap-2">
-            {(items.length > 0 || cover || caption || title || result) && (
+            {(items.length > 0 || cover || caption || overlay || title || result) && (
               <button
                 className={btnCls}
                 disabled={busy}
@@ -512,6 +516,25 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
           </div>
         </div>
 
+        {/* text on the video / photo */}
+        <div className="rounded-xl border border-edge bg-white p-4">
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-sm font-medium">
+              Текст на видео / фото <span className="font-normal text-muted">— накладываешь в редакторе Instagram</span>
+            </p>
+            <span className={`text-xs ${overlay.length > CAPTION_MAX ? 'text-red-600' : 'text-muted'}`}>
+              {overlay.length} / {CAPTION_MAX}
+            </span>
+          </div>
+          <textarea
+            value={overlay}
+            onChange={(e) => setOverlay(e.target.value)}
+            rows={4}
+            placeholder="Текст, который на телефоне скопируется отдельной кнопкой и вставится поверх ролика"
+            className={`${inputCls} resize-y leading-snug`}
+          />
+        </div>
+
         {/* caption */}
         <div className="rounded-xl border border-edge bg-white p-4">
           <div className="mb-2 flex items-center justify-between">
@@ -541,7 +564,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
         <div className="rounded-xl border border-edge bg-white p-4">
           <button
             onClick={() => void generate(false)}
-            disabled={!items.length || busy || caption.length > CAPTION_MAX}
+            disabled={!items.length || busy || caption.length > CAPTION_MAX || overlay.length > CAPTION_MAX}
             className="h-12 w-full rounded-xl bg-accent text-base font-semibold text-white disabled:opacity-50"
           >
             {stage?.step === 'clean'
@@ -598,7 +621,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
                   </select>
                   <button
                     onClick={() => void generate(true)}
-                    disabled={!items.length || busy || !!tgBusy || caption.length > CAPTION_MAX}
+                    disabled={!items.length || busy || !!tgBusy || caption.length > CAPTION_MAX || overlay.length > CAPTION_MAX}
                     className="h-10 rounded-lg bg-[#229ED9] px-4 text-sm font-semibold text-white disabled:opacity-50"
                   >
                     {tgBusy ? 'Отправляю…' : 'Отправить в Telegram'}
@@ -651,7 +674,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
                     <div className="min-w-0">
                       <p className="truncate text-sm">{r.title || 'Файлы'}</p>
                       <p className="text-xs text-muted">
-                        {[r.photos ? `${r.photos} фото` : '', r.videos ? `${r.videos} видео` : '', r.cover ? 'обложка' : '', r.caption ? 'подпись' : '']
+                        {[r.photos ? `${r.photos} фото` : '', r.videos ? `${r.videos} видео` : '', r.cover ? 'обложка' : '', r.overlay ? 'текст на видео' : '', r.caption ? 'подпись' : '']
                           .filter(Boolean)
                           .join(' · ')}{' '}
                         · ещё {left} дн.

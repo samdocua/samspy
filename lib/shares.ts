@@ -15,6 +15,7 @@
 //   v0.2.0 (2026-11-27) — caption of the post (copied on the phone page).
 //   v0.3.0 (2026-11-29) — «Файлообмен»: any mix of photos (jpg / png) and videos (mp4 / mov),
 //                         a separate cover image, kind 'slides' | 'files', listShares().
+//   v0.4.0 (2026-12-03) — overlay: «Текст на видео / фото», apart from the caption.
 
 import { randomBytes } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -36,6 +37,7 @@ export interface ShareRow {
   token: string;
   title: string | null;
   caption: string | null;
+  overlay: string | null;
   files: string[];
   cover: string | null;
   kind: ShareKind;
@@ -55,6 +57,7 @@ export interface SharePublic {
   kind: ShareKind;
   title: string | null;
   caption: string | null;
+  overlay: string | null;
   items: ShareItem[];
   cover: ShareItem | null;
   expires_at: string;
@@ -64,6 +67,7 @@ export interface ShareListItem {
   token: string;
   title: string | null;
   caption: string | null;
+  overlay: string | null;
   photos: number;
   videos: number;
   cover: boolean;
@@ -95,6 +99,7 @@ export async function cleanupShares(sb: SupabaseClient) {
 export interface CreateShareInput {
   title: string | null;
   caption?: string | null;
+  overlay?: string | null;
   kind?: ShareKind;
   /** extension of every file, in order (slides: count JPEGs instead) */
   exts?: string[];
@@ -131,6 +136,7 @@ export async function createShare(
     kind,
     title: input.title?.slice(0, 120) || null,
     caption: input.caption?.trim().slice(0, 2200) || null, // Instagram's caption limit
+    overlay: input.overlay?.trim().slice(0, 2200) || null,
     files,
     cover: coverPath,
     expires_at,
@@ -163,6 +169,7 @@ export async function getShare(sb: SupabaseClient, token: string): Promise<Share
     kind: data.kind === 'files' ? 'files' : 'slides',
     title: data.title,
     caption: data.caption ?? null,
+    overlay: data.overlay ?? null,
     expires_at: data.expires_at,
     items: data.files.map((p) => item(sb, p)),
     cover: data.cover ? item(sb, data.cover) : null,
@@ -172,12 +179,12 @@ export async function getShare(sb: SupabaseClient, token: string): Promise<Share
 export async function listShares(sb: SupabaseClient, kind: ShareKind, limit = 30): Promise<ShareListItem[]> {
   const { data, error } = await sb
     .from('slide_shares')
-    .select('token,title,caption,files,cover,created_at,expires_at')
+    .select('token,title,caption,overlay,files,cover,created_at,expires_at')
     .eq('kind', kind)
     .gt('expires_at', new Date().toISOString())
     .order('created_at', { ascending: false })
     .limit(limit)
-    .returns<Pick<ShareRow, 'token' | 'title' | 'caption' | 'files' | 'cover' | 'created_at' | 'expires_at'>[]>();
+    .returns<Pick<ShareRow, 'token' | 'title' | 'caption' | 'overlay' | 'files' | 'cover' | 'created_at' | 'expires_at'>[]>();
   if (error) throw new Error(error.message);
   return (data ?? []).map((r) => {
     const videos = r.files.filter((f) => extKind(f.split('.').pop() ?? '') === 'video').length;
@@ -185,6 +192,7 @@ export async function listShares(sb: SupabaseClient, kind: ShareKind, limit = 30
       token: r.token,
       title: r.title,
       caption: r.caption,
+      overlay: r.overlay,
       photos: r.files.length - videos,
       videos,
       cover: !!r.cover,

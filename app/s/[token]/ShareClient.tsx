@@ -12,6 +12,7 @@
 //   v0.2.0 (2026-11-27) — the post caption with «Скопировать подпись».
 //   v0.3.0 (2026-11-29) — «Файлообмен»: videos (player, saved with the photos), a separate
 //                         cover with «Сохранить обложку», download progress.
+//   v0.4.0 (2026-12-03) — «Текст на видео / фото» with its own «Скопировать», above the caption.
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -64,24 +65,24 @@ export default function ShareClient({ share }: { share: SharePublic }) {
   const [note, setNote] = useState<string | null>(null);
   const [deleted, setDeleted] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'caption' | 'overlay' | null>(null);
 
   const photos = share.items.filter((i) => i.kind === 'image').length;
   const videos = share.items.length - photos;
 
-  async function copyCaption() {
-    const text = share.caption ?? '';
+  async function copyText(which: 'caption' | 'overlay') {
+    const text = (which === 'caption' ? share.caption : share.overlay) ?? '';
     try {
       await navigator.clipboard.writeText(text);
     } catch {
       // older iOS without clipboard API: select the text so «Копировать» is one tap away
-      const ta = document.getElementById('share-caption') as HTMLTextAreaElement | null;
+      const ta = document.getElementById(`share-${which}`) as HTMLTextAreaElement | null;
       ta?.focus();
       ta?.select();
       return;
     }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setCopied(which);
+    setTimeout(() => setCopied(null), 2000);
   }
 
   useEffect(() => {
@@ -171,15 +172,36 @@ export default function ShareClient({ share }: { share: SharePublic }) {
       </div>
       {note && <p className="mt-1 text-xs text-muted">{note}</p>}
 
+      {share.overlay && (
+        <div className="mt-3 rounded-xl border border-edge bg-white p-3">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-medium text-muted">Текст на видео / фото</span>
+            <button
+              onClick={() => void copyText('overlay')}
+              className="h-10 rounded-lg bg-gray-900 px-4 text-sm font-semibold text-white"
+            >
+              {copied === 'overlay' ? '✓ Скопировано' : 'Скопировать текст'}
+            </button>
+          </div>
+          <textarea
+            id="share-overlay"
+            readOnly
+            value={share.overlay}
+            rows={Math.min(6, share.overlay.split('\n').length + 1)}
+            className="w-full resize-none bg-transparent text-[15px] leading-snug outline-none"
+          />
+        </div>
+      )}
+
       {share.caption && (
         <div className="mt-3 rounded-xl border border-edge bg-white p-3">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-xs font-medium text-muted">Подпись к посту</span>
             <button
-              onClick={() => void copyCaption()}
+              onClick={() => void copyText('caption')}
               className="h-10 rounded-lg bg-gray-900 px-4 text-sm font-semibold text-white"
             >
-              {copied ? '✓ Скопировано' : 'Скопировать подпись'}
+              {copied === 'caption' ? '✓ Скопировано' : 'Скопировать подпись'}
             </button>
           </div>
           <textarea
