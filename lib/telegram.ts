@@ -5,10 +5,13 @@
 // «С компа на iPhone»: its photos and videos as albums of up to 10 (photos as photos — Telegram
 // re-compresses them to ≤2560 px and drops their metadata; videos as videos, untouched up to the
 // bots' 50 MB), then the cover alone, then the caption as a <pre> block (one tap copies it).
+// The last message sums the sending up with «🗑 Удалить всё»: it deletes every message of that
+// sending from the chat (tg_sends keeps their ids; Telegram lets bots delete within 48 h).
 // The webhook is checked with a secret derived from the token (no extra setting).
 //
 // Version history:
 //   v0.1.0 (2026-12-02) — initial.
+//   v0.2.0 (2026-12-02) — summary message with «🗑 Удалить всё» (callback del:<send id>).
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -38,11 +41,15 @@ export async function tg<T = unknown>(method: string, body?: Record<string, unkn
 
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+/** Updates the webhook asks for; setup re-points the webhook when this list changes. */
+export const TG_UPDATES = ['message', 'callback_query'];
+
 export const cleanLabel = (s: string) => s.trim().replace(/^@/, '').slice(0, 40);
 
 // --- the webhook: /start <label>, /list, /stop <label> ----------------------------------------
 
 export async function handleUpdate(sb: SupabaseClient, update: any): Promise<void> {
+  if (update?.callback_query) return handleCallback(sb, update.callback_query);
   const msg = update?.message;
   const chatId: number | undefined = msg?.chat?.id;
   const text: string = (msg?.text ?? '').trim();
@@ -87,6 +94,34 @@ export async function handleUpdate(sb: SupabaseClient, update: any): Promise<voi
   await reply('Команды: <code>/start i0002</code> — привязать аккаунт, /list — что привязано, <code>/stop i0002</code> — отвязать.');
 }
 
+async function handleCallback(sb: SupabaseClient, cq: any): Promise<void> {
+  const data: string = cq?.data ?? '';
+  const chatId: number | undefined = cq?.message?.chat?.id;
+  const answer = (text: string, alert = false) => tg('answerCallbackQuery', { callback_query_id: cq.id, text, show_alert: alert });
+  const m = data.match(/^del:([0-9a-f-]{36})$/);
+  if (!m || !chatId) return void (await answer(''));
+  const { data: send } = await sb
+    .from('tg_sends')
+    .select('id,chat_id,message_ids,deleted_at,created_at')
+    .eq('id', m[1])
+    .maybeSingle<{ id: string; chat_id: number; message_ids: number[]; deleted_at: string | null; created_at: string }>();
+  if (!send || send.chat_id !== chatId) return void (await answer('Не нашёл эту отправку.'));
+  if (send.deleted_at) return void (await answer('Уже удалено.'));
+  const ids = [...send.message_ids, cq.message.message_id].map(Number);
+  try {
+    for (let i = 0; i < ids.length; i += 100) await tg('deleteMessages', { chat_id: chatId, message_ids: ids.slice(i, i + 100) });
+  } catch (e) {
+    const old = Date.now() - new Date(send.created_at).getTime() > 47 * 3600_000;
+    await answer(
+      old ? 'Прошло больше 48 часов — Telegram не даёт боту удалять такие сообщения. Удали вручную.' : `Не удалось удалить: ${(e as Error).message}`,
+      true
+    );
+    return;
+  }
+  await sb.from('tg_sends').update({ deleted_at: new Date().toISOString() }).eq('id', send.id);
+  await answer('Удалено');
+}
+
 // --- sending a share --------------------------------------------------------------------------
 
 interface Part {
@@ -113,6 +148,11 @@ export async function sendShare(
   if (!chat) throw new Error(`${label} не привязан: на айфоне напиши боту /start ${label}`);
   const chatId = chat.chat_id;
   let messages = 0;
+  const ids: number[] = [];
+  const keep = (r: unknown) => {
+    const list = Array.isArray(r) ? r : [r];
+    for (const x of list) if (x && typeof (x as { message_id?: number }).message_id === 'number') ids.push((x as { message_id: number }).message_id);
+  };
 
   for (let i = 0; i < share.items.length; i += 10) {
     const group = share.items.slice(i, i + 10);
@@ -122,7 +162,7 @@ export async function sendShare(
       form.append('chat_id', String(chatId));
       form.append(p.kind === 'video' ? 'video' : 'photo', await fetchPart(p), p.name);
       if (p.kind === 'video') form.append('supports_streaming', 'true');
-      await tg(p.kind === 'video' ? 'sendVideo' : 'sendPhoto', form);
+      keep(await tg(p.kind === 'video' ? 'sendVideo' : 'sendPhoto', form));
     } else {
       const form = new FormData();
       form.append('chat_id', String(chatId));
@@ -133,7 +173,7 @@ export async function sendShare(
         media.push({ type: p.kind === 'video' ? 'video' : 'photo', media: `attach://f${k}`, ...(p.kind === 'video' ? { supports_streaming: true } : {}) });
       }
       form.append('media', JSON.stringify(media));
-      await tg('sendMediaGroup', form);
+      keep(await tg('sendMediaGroup', form));
     }
     messages++;
   }
@@ -143,13 +183,33 @@ export async function sendShare(
     form.append('chat_id', String(chatId));
     form.append('photo', await fetchPart(share.cover), share.cover.name);
     form.append('caption', 'Обложка');
-    await tg('sendPhoto', form);
+    keep(await tg('sendPhoto', form));
     messages++;
   }
 
   if (share.caption?.trim()) {
-    await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(share.caption.trim())}</pre>`, parse_mode: 'HTML' });
+    keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(share.caption.trim())}</pre>`, parse_mode: 'HTML' }));
     messages++;
+  }
+
+  // the summary with «🗑 Удалить всё»
+  const photos = share.items.filter((p) => p.kind === 'image').length;
+  const videos = share.items.length - photos;
+  const what = [photos ? `${photos} фото` : '', videos ? `${videos} видео` : '', share.cover ? 'обложка' : '', share.caption?.trim() ? 'подпись' : '']
+    .filter(Boolean)
+    .join(', ');
+  const { data: send } = await sb
+    .from('tg_sends')
+    .insert({ chat_id: chatId, label, message_ids: ids })
+    .select('id')
+    .single<{ id: string }>();
+  if (send) {
+    await tg('sendMessage', {
+      chat_id: chatId,
+      text: `Отправлено${share.title ? ` «${esc(share.title)}»` : ''}: ${what}.\nПосле публикации — удали всё одной кнопкой.`,
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: [[{ text: '🗑 Удалить всё', callback_data: `del:${send.id}` }]] },
+    });
   }
   return { messages };
 }
