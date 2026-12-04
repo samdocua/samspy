@@ -19,6 +19,7 @@
 //   v0.6.3 (2026-11-26) — slides.tried.
 //   v0.7.0 (2026-11-30) — FetchState.reels: the Reels tab read after the grid feed (+ captions).
 //   v0.7.1 (2026-11-30) — AnalysisPost.music.
+//   v0.8.0 (2026-12-04) — AnalysisPost.shares / saves (TikTok).
 
 export type AnalysisStatus =
   | 'confirm'
@@ -190,6 +191,8 @@ export interface AnalysisPost {
   thumb_done: boolean;
   slide_urls: string[];
   music?: string | null; // the sound: «трек — исполнитель» / «Оригинальный звук · @автор»
+  shares?: number | null; // TikTok only
+  saves?: number | null; // TikTok only
   title_ru: string | null;
   rubric: string | null;
   hook: string | null;

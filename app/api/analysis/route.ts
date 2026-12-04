@@ -1,11 +1,13 @@
-// SamSpy — «Анализ» (Instagram account dossiers)
+// SamSpy — «Анализ» (Instagram and TikTok account dossiers)
 //   GET  /api/analysis          -> { cards } all analysed accounts (+ latest job status)
-//   POST /api/analysis {input, mode?}  -> link / @username → new dossier job (or the running one)
+//   POST /api/analysis {input, mode?, platform?}  -> link / @username → new dossier job (or the running one)
+//        platform: 'instagram' (default) | 'tiktok' (kept as «tt:<handle>»)
 //        mode: 'update' (default — only new posts if a dossier exists) | 'full' (whole year)
 //
 // Version history:
 //   v0.1.0 (2026-11-22) — initial.
 //   v0.2.0 (2026-11-22) — mode: quick update / full re-collection.
+//   v0.3.0 (2026-12-04) — platform: TikTok.
 
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase';
@@ -23,7 +25,7 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
-  let body: { input?: string; mode?: string };
+  let body: { input?: string; mode?: string; platform?: string };
   try {
     body = await req.json();
   } catch {
@@ -33,7 +35,7 @@ export async function POST(req: Request) {
 
   const sb = createServiceClient();
   try {
-    const job = await createAnalysis(sb, body.input, body.mode === 'full' ? 'full' : 'update');
+    const job = await createAnalysis(sb, body.input, body.mode === 'full' ? 'full' : 'update', body.platform === 'tiktok' ? 'tiktok' : 'instagram');
     return NextResponse.json({ card: await getCard(sb, job.username) });
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 400 });
