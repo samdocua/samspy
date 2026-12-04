@@ -16,6 +16,11 @@
 //                         posts. Profile: the answer must be the same account (uniqueId = handle) —
 //                         otherwise asked again, up to 3 times (once it returned a different user).
 //                         Comments and transcripts get a 30 s timeout per try (15 s timed out).
+//   v0.1.2 (2026-12-04) — region=US on profile and feed. One handle can belong to different accounts
+//                         in different TikTok regions (@infinite.quotes: «INFINITE QUOTES» 66k in the
+//                         US, «Daily Zitate» 2 followers in Europe); without a region the API picks a
+//                         random proxy, so the profile and the feed pages mixed the two accounts.
+//                         Region is fixed to US for every call of one analysis.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { scGet, ScNotFound, type CallOpts, type IgComment, type IgPost, type IgProfile } from './sc';
@@ -40,13 +45,15 @@ export function parseTikTok(input: string): string {
 }
 
 const SLOW: CallOpts = { timeoutMs: 30_000 };
+/** one fixed region, so every call sees the same account behind a handle */
+const REGION = 'US';
 
 export async function ttProfile(handle: string, opts?: CallOpts): Promise<IgProfile> {
   const want = handle.toLowerCase();
   let body: any, u: any, username: string | undefined;
   for (let i = 0; i < 3; i++) {
     if (i > 0 && opts?.until && Date.now() + 8_000 > opts.until) break;
-    body = await scGet<any>('/v1/tiktok/profile', { handle }, opts);
+    body = await scGet<any>('/v1/tiktok/profile', { handle, region: REGION }, opts);
     u = body?.user ?? body?.userInfo?.user ?? body?.data?.user ?? body?.user_info;
     username = u?.uniqueId ?? u?.unique_id;
     if (username && String(username).toLowerCase() === want) break;
@@ -124,7 +131,7 @@ export interface TtPage {
 
 /** Newest first, ~30 a page (1 credit); pass `next` back for the following page. */
 export async function ttPostsPage(handle: string, cursor?: string | null, opts?: CallOpts): Promise<TtPage> {
-  const params: Record<string, string> = { handle, sort_by: 'latest' };
+  const params: Record<string, string> = { handle, region: REGION, sort_by: 'latest' };
   if (cursor) params.max_cursor = cursor;
   const body = await scGet<any>('/v3/tiktok/profile/videos', params, opts);
   const raw: any[] = body?.aweme_list ?? body?.itemList ?? body?.items ?? body?.data?.aweme_list ?? [];
