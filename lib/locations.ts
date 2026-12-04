@@ -1,11 +1,19 @@
 // SamSpy — places for Instagram's «Add location», by account (server only)
 //
 // Each account posts from its own city; a sending to it carries one place picked at random from
-// the 20 best-known places there. The name is what goes into Instagram's location search; the
-// address is there in case the name alone finds several places.
+// the 20 best-known places there. `name` is typed into Instagram's location search; `address`
+// is the short line Instagram shows under the name in its list (street, or area), so the right
+// one can be picked when the search finds several places with the same name (Instagram's list
+// is biased by where the phone is — «Washington Square Park» first finds Philadelphia).
 //
 // Version history:
 //   v0.1.0 (2026-12-03) — i0001 New York, i0002 Washington.
+//   v0.2.0 (2026-12-04) — names are unique landmarks (no «Fifth Avenue», «Wall Street», «DUMBO»,
+//                         «Georgetown» — Instagram did not find them or found other places); the
+//                         address is the short street line Instagram shows, not the full postal
+//                         address. Washington: no political places (White House, Capitol,
+//                         memorials to politicians, Library of Congress, Ford's Theatre) —
+//                         museums, parks, the zoo, food markets, Georgetown and the Wharf instead.
 
 export interface Place {
   name: string;
@@ -18,49 +26,49 @@ export interface AccountCity {
 }
 
 const NEW_YORK: Place[] = [
-  { name: 'Times Square', address: 'Manhattan, New York, NY 10036' },
-  { name: 'Central Park', address: 'New York, NY 10024' },
-  { name: 'Empire State Building', address: '20 W 34th St, New York, NY 10001' },
-  { name: 'Statue of Liberty', address: 'Liberty Island, New York, NY 10004' },
-  { name: 'Brooklyn Bridge', address: 'Brooklyn Bridge, New York, NY 10038' },
-  { name: 'Rockefeller Center', address: '45 Rockefeller Plaza, New York, NY 10111' },
-  { name: 'Top of the Rock', address: '30 Rockefeller Plaza, New York, NY 10112' },
-  { name: 'The High Line', address: 'New York, NY 10011' },
-  { name: 'Grand Central Terminal', address: '89 E 42nd St, New York, NY 10017' },
-  { name: 'One World Observatory', address: '117 West St, New York, NY 10007' },
-  { name: '9/11 Memorial & Museum', address: '180 Greenwich St, New York, NY 10007' },
-  { name: 'The Metropolitan Museum of Art', address: '1000 5th Ave, New York, NY 10028' },
-  { name: 'Fifth Avenue', address: '5th Ave, New York, NY' },
-  { name: 'Chrysler Building', address: '405 Lexington Ave, New York, NY 10174' },
-  { name: 'Wall Street', address: 'Wall St, New York, NY 10005' },
-  { name: 'DUMBO', address: 'Brooklyn, NY 11201' },
-  { name: 'Bryant Park', address: 'New York, NY 10018' },
-  { name: 'Washington Square Park', address: 'New York, NY 10012' },
-  { name: 'Vessel', address: '20 Hudson Yards, New York, NY 10001' },
-  { name: 'Coney Island', address: 'Brooklyn, NY 11224' },
+  { name: 'Times Square', address: 'Manhattan, NY' },
+  { name: 'Central Park', address: 'New York, NY' },
+  { name: 'Empire State Building', address: '20 W 34th St' },
+  { name: 'Statue of Liberty', address: 'Liberty Island' },
+  { name: 'Brooklyn Bridge', address: 'Brooklyn Bridge' },
+  { name: 'Rockefeller Center', address: '45 Rockefeller Plaza' },
+  { name: 'Top of the Rock', address: '30 Rockefeller Plaza' },
+  { name: 'The High Line', address: 'New York, NY' },
+  { name: 'Grand Central Terminal', address: '89 E 42nd St' },
+  { name: 'One World Observatory', address: '117 West St' },
+  { name: '9/11 Memorial & Museum', address: '180 Greenwich St' },
+  { name: 'The Metropolitan Museum of Art', address: '1000 5th Ave' },
+  { name: 'Chrysler Building', address: '405 Lexington Ave' },
+  { name: 'Flatiron Building', address: '175 5th Ave' },
+  { name: 'Washington Square Park', address: '29 MacDougal St' },
+  { name: 'Bryant Park', address: '6th Ave' },
+  { name: 'Vessel', address: '20 Hudson Yards' },
+  { name: 'Summit One Vanderbilt', address: '45 E 42nd St' },
+  { name: 'Chelsea Market', address: '75 9th Ave' },
+  { name: 'Coney Island Boardwalk', address: 'Brooklyn, NY' },
 ];
 
 const WASHINGTON: Place[] = [
-  { name: 'The White House', address: '1600 Pennsylvania Avenue NW, Washington, DC 20500' },
-  { name: 'United States Capitol', address: 'First St SE, Washington, DC 20004' },
-  { name: 'Lincoln Memorial', address: '2 Lincoln Memorial Cir NW, Washington, DC 20037' },
-  { name: 'Washington Monument', address: '2 15th St NW, Washington, DC 20024' },
-  { name: 'National Mall', address: 'Washington, DC 20560' },
-  { name: 'National Air and Space Museum', address: '600 Independence Ave SW, Washington, DC 20560' },
-  { name: 'National Museum of Natural History', address: '10th St & Constitution Ave NW, Washington, DC 20560' },
-  { name: 'Thomas Jefferson Memorial', address: '16 E Basin Dr SW, Washington, DC 20242' },
-  { name: 'Library of Congress', address: '101 Independence Ave SE, Washington, DC 20540' },
-  { name: 'Georgetown', address: 'Washington, DC 20007' },
-  { name: 'The Wharf', address: '760 Maine Ave SW, Washington, DC 20024' },
-  { name: 'Union Station', address: '50 Massachusetts Ave NE, Washington, DC 20002' },
-  { name: 'Lincoln Memorial Reflecting Pool', address: 'Washington, DC 20024' },
-  { name: 'Tidal Basin', address: 'Washington, DC 20024' },
-  { name: 'National Gallery of Art', address: 'Constitution Ave NW, Washington, DC 20565' },
-  { name: 'Martin Luther King, Jr. Memorial', address: '1964 Independence Ave SW, Washington, DC 20024' },
-  { name: 'Dupont Circle', address: 'Washington, DC 20036' },
-  { name: "Ford's Theatre", address: '511 10th St NW, Washington, DC 20004' },
-  { name: 'National Museum of African American History and Culture', address: '1400 Constitution Ave NW, Washington, DC 20560' },
-  { name: 'Washington National Cathedral', address: '3101 Wisconsin Ave NW, Washington, DC 20016' },
+  { name: 'National Air and Space Museum', address: '600 Independence Ave SW' },
+  { name: 'Smithsonian National Museum of Natural History', address: '10th St & Constitution Ave NW' },
+  { name: 'National Gallery of Art', address: 'Constitution Ave NW' },
+  { name: 'Smithsonian National Zoo', address: '3001 Connecticut Ave NW' },
+  { name: 'Washington National Cathedral', address: '3101 Wisconsin Ave NW' },
+  { name: 'The Wharf DC', address: '760 Maine Ave SW' },
+  { name: 'Georgetown Waterfront Park', address: '3303 Water St NW' },
+  { name: 'Tidal Basin', address: 'Washington, DC' },
+  { name: 'Dupont Circle', address: 'Washington, DC' },
+  { name: 'Union Market', address: '1309 5th St NE' },
+  { name: 'Eastern Market', address: '225 7th St SE' },
+  { name: 'United States Botanic Garden', address: '100 Maryland Ave SW' },
+  { name: 'Georgetown University', address: '3700 O St NW' },
+  { name: 'Hirshhorn Museum and Sculpture Garden', address: '700 Independence Ave SW' },
+  { name: 'Renwick Gallery', address: '1661 Pennsylvania Ave NW' },
+  { name: 'Rock Creek Park', address: 'Washington, DC' },
+  { name: "Ben's Chili Bowl", address: '1213 U St NW' },
+  { name: 'Exorcist Steps', address: '3600 Prospect St NW' },
+  { name: 'Meridian Hill Park', address: '16th St NW' },
+  { name: 'Smithsonian Castle', address: '1000 Jefferson Dr SW' },
 ];
 
 export const ACCOUNT_CITIES: Record<string, AccountCity> = {

@@ -14,6 +14,7 @@
 //                         cover with «Сохранить обложку», download progress.
 //   v0.4.0 (2026-12-03) — «Текст на видео / фото» with its own «Скопировать», above the caption.
 //   v0.5.0 (2026-12-03) — «Локация» (place + address of the account's city) with copy buttons.
+//   v0.5.1 (2026-12-04) — location hint: type the name, pick the row with this address under it.
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -182,7 +183,7 @@ export default function ShareClient({ share }: { share: SharePublic }) {
 
       {share.location && (
         <div className="mt-3 rounded-xl border border-edge bg-white p-3">
-          <p className="mb-2 text-xs font-medium text-muted">📍 Локация — {share.location.city}, вставь в «Add location»</p>
+          <p className="mb-2 text-xs font-medium text-muted">📍 Локация — {share.location.city}. Вставь название в поиск «Add location» и выбери строку, где под ним этот адрес</p>
           {(['place', 'address'] as const).map((k) => (
             <div key={k} className="mt-2 flex items-center gap-2">
               <input
