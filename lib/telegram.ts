@@ -22,6 +22,7 @@
 //   v0.5.0 (2026-12-03) — the location for «Add location»: a famous place of the account's city
 //                         (the sending's own if made for this account, else a random one).
 //   v0.5.1 (2026-12-03) — order: files, cover, text on video, caption, location, summary.
+//   v0.5.2 (2026-12-04) — location hint: type the name, pick the row with this address under it.
 
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -219,7 +220,7 @@ export async function sendShare(
   }
 
   if (place) {
-    keep(await tg('sendMessage', { chat_id: chatId, text: `📍 <b>Локация</b> — ${esc(place.city)}, вставь в «Add location»:`, parse_mode: 'HTML' }));
+    keep(await tg('sendMessage', { chat_id: chatId, text: `📍 <b>Локация</b> — ${esc(place.city)}. Вставь название в поиск «Add location» и выбери строку, где под ним этот адрес:`, parse_mode: 'HTML' }));
     keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(place.name)}</pre>`, parse_mode: 'HTML' }));
     keep(await tg('sendMessage', { chat_id: chatId, text: `<pre>${esc(place.address)}</pre>`, parse_mode: 'HTML' }));
     messages++;
