@@ -81,6 +81,9 @@
 //                         asks for a limit like a big feed; captions of the top 200 of them are
 //                         read one by one (the tab has none). A failing tab does not fail the job.
 //   v0.7.1 (2026-11-30) — posts keep their sound (music: «трек — исполнитель» / «Оригинальный звук»).
+//   v0.8.0 (2026-12-04) — TikTok accounts: username «tt:<handle>»; the same steps with the TikTok
+//                         client (lib/scrape/tt.ts) for profile, feed, one post, comments; no
+//                         Reels-tab pass; speech from TikTok's own subtitles first; shares / saves.
 
 import { usageStep, withUsage } from '@/lib/usage';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -110,6 +113,7 @@ import {
   type PostForAI,
 } from './ai';
 import { scCommentsPage, scEnabled, ScFatal, ScNotFound, scPost, scPostsPage, scProfile, scReelsPage } from '@/lib/scrape/sc';
+import { parseTikTok, ttCommentsPage, ttPost, ttPostsPage, ttProfile, ttTranscript } from '@/lib/scrape/tt';
 import { topWinners } from './winners';
 import { cardSummary, computeStats, groupStats, hasCta, metricOf, ratioOf } from './stats';
 import type {
@@ -183,6 +187,27 @@ const nowIso = () => new Date().toISOString();
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const ACTIVE: AnalysisStatus[] = ['slides', 'apify', 'save', 'thumbs', 'stats', 'comments', 'texts', 'tag', 'breakdown', 'synth'];
 
+// --- platforms: a TikTok account is kept as «tt:<handle>» -----------------------------------
+const TT = 'tt:';
+export const isTikTok = (username: string) => username.startsWith(TT);
+const handleOf = (username: string) => (isTikTok(username) ? username.slice(TT.length) : username);
+
+/** The data source of a job's platform: same calls, same shapes. */
+function src(job: Pick<AnalysisJob, 'username'>) {
+  const tt = isTikTok(job.username);
+  const handle = handleOf(job.username);
+  return {
+    tt,
+    handle,
+    profile: tt ? ttProfile : scProfile,
+    postsPage: tt ? ttPostsPage : scPostsPage,
+    post: tt ? ttPost : scPost,
+    commentsPage: tt ? ttCommentsPage : scCommentsPage,
+    postUrl: (shortcode: string) =>
+      tt ? `https://www.tiktok.com/@${handle}/video/${shortcode}` : `https://www.instagram.com/p/${shortcode}/`,
+  };
+}
+
 function publicUrl(sb: SupabaseClient, path: string | null, v?: string): string | null {
   if (!path) return null;
   const u = sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
@@ -202,10 +227,17 @@ async function failJob(sb: SupabaseClient, id: string, error: string) {
 export async function createAnalysis(
   sb: SupabaseClient,
   input: string,
-  wanted: JobMode = 'update'
+  wanted: JobMode = 'update',
+  platform: 'instagram' | 'tiktok' = 'instagram'
 ): Promise<AnalysisJob> {
-  const username = parseUsername(input);
-  if (!username) throw new Error('Не понял аккаунт. Вставь ссылку instagram.com/имя или @имя.');
+  const handle = platform === 'tiktok' ? parseTikTok(input) : parseUsername(input);
+  if (!handle)
+    throw new Error(
+      platform === 'tiktok'
+        ? 'Не понял аккаунт. Вставь ссылку tiktok.com/@имя или @имя.'
+        : 'Не понял аккаунт. Вставь ссылку instagram.com/имя или @имя.'
+    );
+  const username = platform === 'tiktok' ? `${TT}${handle}` : handle;
 
   // already running for this account → return that job
   const { data: running } = await sb
@@ -406,7 +438,7 @@ async function stepFetch(sb: SupabaseClient, job: AnalysisJob, deadline: number)
   const until = deadline - 3_000;
   try {
     if (!f.profile) {
-      const profile = await scProfile(job.username, { until });
+      const profile = await src(job).profile(src(job).handle, { until });
       if (profile.isPrivate) {
         await failJob(sb, job.id, 'Аккаунт закрытый — посты не видны.');
         return 'failed';
@@ -416,7 +448,7 @@ async function stepFetch(sb: SupabaseClient, job: AnalysisJob, deadline: number)
     }
     const sinceMs = new Date(f.since).getTime();
     while (!f.done && Date.now() < deadline - 6_000) {
-      const page = await scPostsPage(job.username, f.cursor, { until });
+      const page = await src(job).postsPage(src(job).handle, f.cursor, { until });
       const keep = page.items.filter(
         (it) => it.isPinned || !it.timestamp || new Date(it.timestamp).getTime() >= sinceMs
       );
@@ -495,6 +527,12 @@ async function stepFetch(sb: SupabaseClient, job: AnalysisJob, deadline: number)
 async function stepReelsTab(sb: SupabaseClient, job: AnalysisJob, deadline: number): Promise<AnalysisStatus> {
   const f = job.scrape!;
   const r = (f.reels ??= { pages: 0, added: 0, idle: 0, captions: 0 });
+  if (isTikTok(job.username)) {
+    // TikTok's feed has every video — there is no separate tab to read
+    r.done = true;
+    r.captions_done = true;
+    return 'save';
+  }
   const until = deadline - 3_000;
   const sinceMs = new Date(f.since).getTime();
   const limit = f.limit ?? MAX_POSTS;
@@ -677,7 +715,7 @@ async function refreshLinks(sb: SupabaseClient, job: AnalysisJob, deadline: numb
   const r = (st.refresh ??= { pages: 0 });
   const sinceMs = new Date(job.period_from).getTime();
   while (!r.done && Date.now() < deadline - 8_000) {
-    const page = await scPostsPage(job.username, r.cursor, { until: deadline - 3_000 });
+    const page = await src(job).postsPage(src(job).handle, r.cursor, { until: deadline - 3_000 });
     r.pages += 1;
     r.cursor = page.next;
     for (const it of page.items) {
@@ -737,7 +775,7 @@ async function stepSlides(sb: SupabaseClient, job: AnalysisJob, deadline: number
         // only the cover link is known (old dossiers) — the post itself has every slide
         if (urls.length < 2 && (p.slides ?? 2) > 1 && scEnabled()) {
           try {
-            const post = await scPost(`https://www.instagram.com/p/${p.shortcode}/`, { until: deadline - 15_000 });
+            const post = await src(job).post(src(job).postUrl(p.shortcode), { until: deadline - 15_000 });
             const fresh = (post.childPosts?.map((c) => c.displayUrl).filter((u): u is string => !!u) ?? []).slice(0, 20);
             if (fresh.length) {
               urls = fresh;
@@ -851,7 +889,7 @@ function postRows(job: AnalysisJob, items: PostItem[]) {
     return {
       job_id: job.id,
       shortcode: it.shortCode!,
-      url: it.url || `https://www.instagram.com/p/${it.shortCode}/`,
+      url: it.url || src(job).postUrl(it.shortCode!),
       kind,
       posted_at: it.timestamp ?? null,
       caption: it.caption ?? null,
@@ -876,6 +914,8 @@ function postRows(job: AnalysisJob, items: PostItem[]) {
       display_url: it.displayUrl ?? it.images?.[0] ?? null,
       video_url: it.videoUrl ?? null,
       music: it.music ?? null,
+      shares: num(it.sharesCount),
+      saves: num(it.savesCount),
       slide_urls:
         kind === 'carousel'
           ? (it.childPosts?.map((c) => c.displayUrl).filter((u): u is string => !!u) ?? it.images ?? []).slice(0, 20)
@@ -1269,12 +1309,12 @@ async function stepCommentsSc(sb: SupabaseClient, job: AnalysisJob, deadline: nu
   const worker = async () => {
     while (next < ready.length && Date.now() < deadline - 8_000) {
       const sc = ready[next++];
-      const url = urlOf.get(sc) ?? `https://www.instagram.com/p/${sc}/`;
+      const url = urlOf.get(sc) ?? src(job).postUrl(sc);
       try {
         const got: CommentItem[] = [];
         let cursor: string | null = null;
         for (let i = 0; i < pages; i++) {
-          const page = await scCommentsPage(url, cursor, { until });
+          const page = await src(job).commentsPage(url, cursor, { until });
           got.push(...page.items);
           cursor = page.next;
           if (!cursor) break;
@@ -1324,7 +1364,16 @@ async function stepTexts(sb: SupabaseClient, job: AnalysisJob, deadline: number)
     while (next < todo.length && Date.now() < deadline) {
       const p = todo[next++];
       const patch: Partial<AnalysisPost> = { text_done: true };
-      if (p.kind === 'reel' && p.video_url && !p.text_done) {
+      if (p.kind === 'reel' && isTikTok(job.username) && !p.text_done) {
+        // TikTok's own subtitles (1 credit) — its video links often refuse a plain download
+        try {
+          const t = await ttTranscript(p.url || src(job).postUrl(p.shortcode), { until: deadline });
+          if (t) patch.transcript = t;
+        } catch {
+          /* no subtitles — the video itself below */
+        }
+      }
+      if (p.kind === 'reel' && p.video_url && !p.text_done && patch.transcript == null) {
         try {
           const t = await transcribe(p.video_url);
           if (t != null) patch.transcript = t;

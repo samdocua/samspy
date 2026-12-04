@@ -21,6 +21,8 @@
 //   v0.3.0 (2026-11-30) — IgPost.music: the reel's sound («трек — исполнитель», or «Оригинальный звук ·
 //                         @автор»), from clips_metadata / music_metadata (feed and Reels tab) and
 //                         clips_music_attribution_info (single post).
+//   v0.4.0 (2026-12-04) — scGet / CallOpts exported for the TikTok client (lib/scrape/tt.ts);
+//                         IgPost.shares / saves (TikTok gives them).
 
 import { addUsage } from '@/lib/usage';
 
@@ -41,12 +43,12 @@ export class ScNotFound extends Error {}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-interface CallOpts {
+export interface CallOpts {
   /** do not start a new try after this time (ms since epoch) */
   until?: number;
 }
 
-async function scGet<T>(path: string, params: Record<string, string>, opts: CallOpts = {}): Promise<T> {
+export async function scGet<T>(path: string, params: Record<string, string>, opts: CallOpts = {}): Promise<T> {
   const key = process.env.SCRAPECREATORS_API_KEY;
   if (!key) throw new ScFatal('SCRAPECREATORS_API_KEY не задан.');
   const qs = new URLSearchParams(params).toString();
@@ -131,6 +133,9 @@ export interface IgPost {
   childPosts?: { displayUrl?: string; type?: string; videoUrl?: string }[];
   /** the sound: «song — artist» or «Оригинальный звук · @user»; null = none found */
   music?: string | null;
+  /** TikTok only: shares and saves (Instagram does not give them) */
+  sharesCount?: number | null;
+  savesCount?: number | null;
   latestComments?: IgComment[];
   isPinned?: boolean;
   ownerUsername?: string;

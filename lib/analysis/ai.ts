@@ -30,6 +30,7 @@
 //   v0.4.2 (2026-11-26) — no up-front thinking for the fast-model tasks (lib/anthropic.ts): the
 //                         5.x models think by default and the thinking counted against max_tokens.
 //   v0.4.3 (2026-11-27) — tokens of every call go to ai_usage (lib/usage.ts).
+//   (2026-12-04) — prompts say «Instagram / TikTok»: TikTok accounts go through the same analysis.
 
 import { thinkingOff } from '@/lib/anthropic';
 import { addAnthropicUsage } from '@/lib/usage';
@@ -173,7 +174,7 @@ export async function cleanCarouselSlides(ocr: string, username: string): Promis
       {
         type: 'text',
         text:
-          `Below is the OCR text of an Instagram carousel by @${username}, slide by slide («--- N ---»). ` +
+          `Below is the OCR text of a carousel / photo post by @${username}, slide by slide («--- N ---»). ` +
           'I will put the same texts on my own images. Return the text of every slide:\n' +
           '- Keep every question, statement and answer option (A) B) C) …) EXACTLY as written: do not rephrase, fix, shorten or translate; keep the line breaks.\n' +
           '- Remove only: brand / app names and watermarks (the account name, «… app», «… cards»), taglines, @handles, app promos ' +
@@ -219,7 +220,7 @@ export async function ocrCarousel(slideUrls: string[]): Promise<string> {
       {
         type: 'text',
         text:
-          'Transcribe the text written on each image (slides of an Instagram carousel, or a frame of a reel), in the original language, ' +
+          'Transcribe the text written on each image (slides of a carousel or TikTok photo post, or a frame of a short video), in the original language, ' +
           'keeping line breaks. Format:\n--- 1 ---\n<text>\n--- 2 ---\n<text>\n…\n' +
           'Skip watermarks and @handles. If a slide has no text, write (без текста). No other words.',
       },
@@ -265,7 +266,7 @@ export async function discoverVocab(sample: PostForAI[], bio: string | null): Pr
     [
       {
         type: 'text',
-        text: `You analyse an Instagram creator. Bio: ${clip(bio, 300) || '—'}
+        text: `You analyse an Instagram / TikTok creator. Bio: ${clip(bio, 300) || '—'}
 
 Below is a sample of their posts (caption and, where known, the spoken / slide text).
 ${sample.map((p) => postLine(p)).join('\n')}
@@ -302,9 +303,9 @@ export async function tagPosts(posts: PostForAI[], vocab: Vocab, model = TAG_MOD
     [
       {
         type: 'text',
-        text: `Context: this is content analytics for a marketing team. The posts below are public Instagram posts of a brand or creator — often question cards for couples (dating, relationships, intimacy; some are flirty or spicy). Your job is only to label each post for a content report: you do not write, continue or answer anything in them. Keep the labels neutral and descriptive, label spicy posts like any other.
+        text: `Context: this is content analytics for a marketing team. The posts below are public Instagram / TikTok posts of a brand or creator — often question cards for couples (dating, relationships, intimacy; some are flirty or spicy). Your job is only to label each post for a content report: you do not write, continue or answer anything in them. Keep the labels neutral and descriptive, label spicy posts like any other.
 
-Tag Instagram posts of one creator. For EVERY post below return:
+Tag Instagram / TikTok posts of one creator. For EVERY post below return:
 - title: what the post is about, in Russian, max 60 characters, like a headline («Письмо Фейнмана умершей жене», «Если ты беден: челлендж „Ничего не покупаю“»)
 - rubric: exactly one of: ${vocab.rubrics.map((r) => `«${r.name}» (${r.hint})`).join('; ')}
 - hook: how the post opens, exactly one of: ${HOOKS.map((h) => `«${h.name}» (${h.hint})`).join('; ')}
@@ -351,7 +352,7 @@ export async function breakdownPosts(posts: PostForBreakdown[]): Promise<Record<
     [
       {
         type: 'text',
-        text: `You break down top-performing Instagram posts of one creator for a Russian-speaking content maker.
+        text: `You break down top-performing Instagram / TikTok posts of one creator for a Russian-speaking content maker.
 
 ${posts
   .map(
@@ -398,7 +399,7 @@ export async function synthesize(context: string): Promise<DossierAI> {
     [
       {
         type: 'text',
-        text: `You write a dossier on an Instagram creator for a Russian-speaking content maker who studies competitors. Be concrete, plain, no marketing fluff. Use ONLY the numbers given in the data (shares, medians, ×ratios, counts) — never invent numbers. When a text mentions a specific post, write only its id in square brackets, e.g. [DYZ0i8PCjXa] — the app turns it into a link with the post number; never write ids any other way. Write × figures as in the data (×4,4 or ×1435) and big numbers as «109 тыс», «1,2 млн».
+        text: `You write a dossier on an Instagram / TikTok creator for a Russian-speaking content maker who studies competitors. Be concrete, plain, no marketing fluff. Use ONLY the numbers given in the data (shares, medians, ×ratios, counts) — never invent numbers. When a text mentions a specific post, write only its id in square brackets, e.g. [DYZ0i8PCjXa] — the app turns it into a link with the post number; never write ids any other way. Write × figures as in the data (×4,4 or ×1435) and big numbers as «109 тыс», «1,2 млн».
 
 DATA
 ${context}

@@ -14,6 +14,7 @@
 //   v0.8.0 (2026-11-22) — «Анализ» tab (Instagram only): account dossier from a link.
 //   v0.9.0 (2026-11-22) — «План» tab: carousel content plan → «Слайды».
 //   v0.10.0 (2026-11-29) — «Файлообмен» tab: photos / videos / cover / caption → QR for the iPhone.
+//   v0.11.0 (2026-12-04) — «Анализ» for TikTok too (same tab, platform prop).
 'use client';
 
 import { useState } from 'react';
@@ -45,7 +46,7 @@ const TABS: { id: Tab; label: string; platforms?: Platform[] }[] = [
   { id: 'search', label: 'По поисковым запросам' },
   { id: 'top', label: 'Топ' },
   { id: 'carousels', label: 'Карусели', platforms: ['instagram'] },
-  { id: 'analysis', label: 'Анализ', platforms: ['instagram'] },
+  { id: 'analysis', label: 'Анализ' },
   { id: 'plan', label: 'План', platforms: ['instagram'] },
   { id: 'slides', label: 'Слайды' },
   { id: 'multiply', label: 'Размножение' },
@@ -141,7 +142,7 @@ export default function Home() {
       </div>
       {/* analysis stays mounted too (keeps advancing running dossier jobs) */}
       <div className={tab === 'analysis' && platform === 'instagram' ? '' : 'hidden'}>
-        <AnalysisView />
+        <AnalysisView platform={platform} />
       </div>
       {/* plan stays mounted too (keeps writing a plan while generating) */}
       <div className={tab === 'plan' && platform === 'instagram' ? '' : 'hidden'}>

@@ -1,4 +1,4 @@
-// SamSpy — AnalysisView («Анализ» tab, Instagram)
+// SamSpy — AnalysisView («Анализ» tab, Instagram and TikTok)
 //
 // Home: link / @username → dossier job; cards of all analysed accounts (median, % outliers,
 // posts per week, monthly trend). While the tab is open it advances unfinished jobs
@@ -36,6 +36,8 @@
 //   v0.5.1 (2026-11-26) — the tab no longer steps jobs (the worker does): it only refreshes the
 //                         cards every 6 s while something runs.
 //   v0.5.2 (2026-11-27) — dossier: «Потрачено ≈ $…» (API calls of this job, UsageLine).
+//   v0.6.0 (2026-12-04) — platform prop: the TikTok pill shows TikTok dossiers (kept as «tt:<handle>»),
+//                         the Instagram pill the rest; @handle shown without the prefix.
 'use client';
 
 import UsageLine from './UsageLine';
@@ -113,7 +115,10 @@ function Bar({ value, max, good }: { value: number; max: number; good?: boolean 
 }
 
 // ======================================================================================
-export default function AnalysisView() {
+const handleOf = (u: string) => u.replace(/^tt:/, '');
+
+export default function AnalysisView({ platform = 'instagram' }: { platform?: 'instagram' | 'tiktok' }) {
+  const tt = platform === 'tiktok';
   const [cards, setCards] = useState<AccountCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [input, setInput] = useState('');
@@ -121,6 +126,10 @@ export default function AnalysisView() {
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [openUser, setOpenUser] = useState<string | null>(null);
+  // switching Instagram ↔ TikTok closes a dossier of the other platform
+  useEffect(() => {
+    setOpenUser((u) => (u && u.startsWith('tt:') !== tt ? null : u));
+  }, [tt]);
   const cardsRef = useRef<AccountCard[]>([]);
 
   const replaceCards = (list: AccountCard[]) => {
@@ -179,7 +188,7 @@ export default function AnalysisView() {
       const res = await fetch('/api/analysis', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ input: value, mode }),
+        body: JSON.stringify({ input: value.replace(/^tt:/, ''), mode, platform: tt || value.startsWith('tt:') ? 'tiktok' : 'instagram' }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
@@ -187,8 +196,8 @@ export default function AnalysisView() {
       setInput('');
       setNotice(
         data.card.job?.mode === 'update'
-          ? `@${data.card.username}: собираю новые посты — обычно пара минут.`
-          : `@${data.card.username}: сбор за год запущен — идёт в фоне, вкладку можно закрыть.`
+          ? `@${handleOf(data.card.username)}: собираю новые посты — обычно пара минут.`
+          : `@${handleOf(data.card.username)}: сбор за год запущен — идёт в фоне, вкладку можно закрыть.`
       );
     } catch (e) {
       setNotice((e as Error).message);
@@ -213,8 +222,8 @@ export default function AnalysisView() {
   }
 
   async function remove(username: string) {
-    if (!confirm(`Удалить досье @${username} со всеми данными?`)) return;
-    await fetch(`/api/analysis/${username}`, { method: 'DELETE' });
+    if (!confirm(`Удалить досье @${handleOf(username)} со всеми данными?`)) return;
+    await fetch(`/api/analysis/${encodeURIComponent(username)}`, { method: 'DELETE' });
     replaceCards(cardsRef.current.filter((c) => c.username !== username));
   }
 
@@ -233,17 +242,18 @@ export default function AnalysisView() {
 
   const shown = cards.filter(
     (c) =>
-      !query.trim() ||
+      c.username.startsWith('tt:') === tt &&
+      (!query.trim() ||
       c.username.includes(query.trim().toLowerCase().replace(/^@/, '')) ||
-      (c.full_name ?? '').toLowerCase().includes(query.trim().toLowerCase())
+      (c.full_name ?? '').toLowerCase().includes(query.trim().toLowerCase()))
   );
 
   return (
     <div className="space-y-5">
       <div className="rounded-xl border border-edge bg-white p-5">
-        <h2 className="text-base font-semibold">Досье на Instagram-аккаунт</h2>
+        <h2 className="text-base font-semibold">Досье на {tt ? 'TikTok' : 'Instagram'}-аккаунт</h2>
         <p className="mt-1 text-sm text-muted">
-          Ссылка или @имя → профиль и все посты за последний год (Reels, карусели, фото), цифры и разбор.
+          Ссылка или @имя → профиль и все {tt ? 'видео и фото-посты' : 'посты (Reels, карусели, фото)'} за последний год, цифры и разбор.
           Сбор идёт несколько минут.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -251,7 +261,7 @@ export default function AnalysisView() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void create()}
-            placeholder="instagram.com/hormozi или @hormozi"
+            placeholder={tt ? 'tiktok.com/@infinite.quotes или @infinite.quotes' : 'instagram.com/hormozi или @hormozi'}
             className="h-10 min-w-[260px] flex-1 rounded-lg border border-edge px-3 text-sm outline-none focus:border-accent"
           />
           <button
@@ -439,9 +449,9 @@ function AccountCardView({
           <div className="h-12 w-12 rounded-full bg-gray-100" />
         )}
         <div className="min-w-0">
-          <p className="truncate font-semibold">{c.full_name || c.username}</p>
+          <p className="truncate font-semibold">{c.full_name || handleOf(c.username)}</p>
           <p className="truncate text-sm text-muted">
-            @{c.username}
+            @{handleOf(c.username)}
             {c.verified ? ' ✓' : ''}
             {c.followers != null ? ` · ${fmtNum(c.followers)}` : ''}
           </p>
@@ -536,7 +546,7 @@ function DossierView({
   useEffect(() => {
     let off = false;
     setError(null);
-    fetch(`/api/analysis/${username}`)
+    fetch(`/api/analysis/${encodeURIComponent(username)}`)
       .then((r) => r.json())
       .then((d) => {
         if (off) return;
@@ -558,14 +568,14 @@ function DossierView({
     const hours = Math.max(0.2, carousels / 3000);
     if (
       !confirm(
-        `Распознать слайды @${username}: все слайды у ${top} лучших каруселей и обложки у остальных ${(carousels - top).toLocaleString('ru-RU')}. ` +
+        `Распознать слайды @${handleOf(username)}: все слайды у ${top} лучших каруселей и обложки у остальных ${(carousels - top).toLocaleString('ru-RU')}. ` +
           `Потом рубрики, хуки и досье пересоберутся по текстам слайдов.\n\n` +
           `Примерно $${usd.toFixed(usd < 10 ? 1 : 0)} (оценка) и ${hours < 1 ? 'до часа' : `~${Math.round(hours)} ч`}, идёт в фоне. ` +
           `Если ссылки на картинки устарели, лента перечитается заново (до ~${Math.ceil(carousels / 12)} кредитов ScrapeCreators).`
       )
     )
       return;
-    const res = await fetch(`/api/analysis/${username}`, {
+    const res = await fetch(`/api/analysis/${encodeURIComponent(username)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'slides' }),
@@ -652,7 +662,7 @@ function DossierBody({ d }: { d: Dossier }) {
             )}
             <div>
               <p className="text-xl font-bold">
-                {a.username} {a.verified && <span className="text-blue-500">✓</span>}
+                {handleOf(a.username)} {a.verified && <span className="text-blue-500">✓</span>}
               </p>
               <div className="mt-2 flex flex-wrap gap-6 font-mono text-sm">
                 <span>
