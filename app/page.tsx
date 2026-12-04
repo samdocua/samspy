@@ -15,6 +15,7 @@
 //   v0.9.0 (2026-11-22) — «План» tab: carousel content plan → «Слайды».
 //   v0.10.0 (2026-11-29) — «Файлообмен» tab: photos / videos / cover / caption → QR for the iPhone.
 //   v0.11.0 (2026-12-04) — «Анализ» for TikTok too (same tab, platform prop).
+//   v0.11.1 (2026-12-04) — the «Анализ» block was still hidden on the TikTok pill.
 'use client';
 
 import { useState } from 'react';
@@ -141,7 +142,7 @@ export default function Home() {
         />
       </div>
       {/* analysis stays mounted too (keeps advancing running dossier jobs) */}
-      <div className={tab === 'analysis' && platform === 'instagram' ? '' : 'hidden'}>
+      <div className={tab === 'analysis' ? '' : 'hidden'}>
         <AnalysisView platform={platform} />
       </div>
       {/* plan stays mounted too (keeps writing a plan while generating) */}
