@@ -11,6 +11,11 @@
 //
 // Version history:
 //   v0.1.0 (2026-12-04) — initial: profile, profile videos (paged), one video, comments, transcript.
+//   v0.1.1 (2026-12-04) — feed asked with sort_by=latest: without it the API sometimes starts at an
+//                         old page (Jan 2024) and the cursor jumps, so the collection stopped at 10
+//                         posts. Profile: the answer must be the same account (uniqueId = handle) —
+//                         otherwise asked again, up to 3 times (once it returned a different user).
+//                         Comments and transcripts get a 30 s timeout per try (15 s timed out).
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { scGet, ScNotFound, type CallOpts, type IgComment, type IgPost, type IgProfile } from './sc';
@@ -34,12 +39,23 @@ export function parseTikTok(input: string): string {
   return /^[a-z0-9._]{2,24}$/.test(raw) ? raw : '';
 }
 
+const SLOW: CallOpts = { timeoutMs: 30_000 };
+
 export async function ttProfile(handle: string, opts?: CallOpts): Promise<IgProfile> {
-  const body = await scGet<any>('/v1/tiktok/profile', { handle }, opts);
-  const u = body?.user ?? body?.userInfo?.user ?? body?.data?.user ?? body?.user_info;
-  const st = body?.stats ?? body?.userInfo?.stats ?? body?.data?.stats ?? u ?? {};
-  const username = u?.uniqueId ?? u?.unique_id;
+  const want = handle.toLowerCase();
+  let body: any, u: any, username: string | undefined;
+  for (let i = 0; i < 3; i++) {
+    if (i > 0 && opts?.until && Date.now() + 8_000 > opts.until) break;
+    body = await scGet<any>('/v1/tiktok/profile', { handle }, opts);
+    u = body?.user ?? body?.userInfo?.user ?? body?.data?.user ?? body?.user_info;
+    username = u?.uniqueId ?? u?.unique_id;
+    if (username && String(username).toLowerCase() === want) break;
+  }
   if (!username) throw new ScNotFound('Профиль TikTok не найден.');
+  if (String(username).toLowerCase() !== want) {
+    throw new Error(`TikTok вернул другой аккаунт (@${username} вместо @${handle}) — попробуйте позже.`);
+  }
+  const st = body?.stats ?? body?.userInfo?.stats ?? body?.data?.stats ?? u ?? {};
   return {
     username: String(username).toLowerCase(),
     fullName: u.nickname,
@@ -108,7 +124,7 @@ export interface TtPage {
 
 /** Newest first, ~30 a page (1 credit); pass `next` back for the following page. */
 export async function ttPostsPage(handle: string, cursor?: string | null, opts?: CallOpts): Promise<TtPage> {
-  const params: Record<string, string> = { handle };
+  const params: Record<string, string> = { handle, sort_by: 'latest' };
   if (cursor) params.max_cursor = cursor;
   const body = await scGet<any>('/v3/tiktok/profile/videos', params, opts);
   const raw: any[] = body?.aweme_list ?? body?.itemList ?? body?.items ?? body?.data?.aweme_list ?? [];
@@ -136,7 +152,7 @@ export interface TtCommentsPage {
 export async function ttCommentsPage(url: string, cursor?: string | null, opts?: CallOpts): Promise<TtCommentsPage> {
   const params: Record<string, string> = { url };
   if (cursor) params.cursor = cursor;
-  const body = await scGet<any>('/v1/tiktok/video/comments', params, opts);
+  const body = await scGet<any>('/v1/tiktok/video/comments', params, { ...SLOW, ...opts });
   const raw: any[] = body?.comments ?? body?.data?.comments ?? [];
   const items: IgComment[] = raw.map((c) => ({
     postUrl: url,
@@ -151,7 +167,7 @@ export async function ttCommentsPage(url: string, cursor?: string | null, opts?:
 
 /** The spoken text of a video (TikTok's own subtitles), or null when it has none. */
 export async function ttTranscript(url: string, opts?: CallOpts): Promise<string | null> {
-  const body = await scGet<any>('/v1/tiktok/video/transcript', { url }, opts);
+  const body = await scGet<any>('/v1/tiktok/video/transcript', { url }, { ...SLOW, ...opts });
   const raw: string = body?.transcript ?? body?.data?.transcript ?? '';
   if (!raw) return null;
   // WEBVTT → plain text: drop the header, cue numbers and time lines
