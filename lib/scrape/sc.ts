@@ -23,6 +23,7 @@
 //                         clips_music_attribution_info (single post).
 //   v0.4.0 (2026-12-04) — scGet / CallOpts exported for the TikTok client (lib/scrape/tt.ts);
 //                         IgPost.shares / saves (TikTok gives them).
+//   v0.4.1 (2026-12-04) — CallOpts.timeoutMs: a longer per-try timeout (TikTok comments / transcripts).
 
 import { addUsage } from '@/lib/usage';
 
@@ -46,6 +47,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export interface CallOpts {
   /** do not start a new try after this time (ms since epoch) */
   until?: number;
+  /** per-try timeout, ms (default 15 s) */
+  timeoutMs?: number;
 }
 
 export async function scGet<T>(path: string, params: Record<string, string>, opts: CallOpts = {}): Promise<T> {
@@ -63,7 +66,7 @@ export async function scGet<T>(path: string, params: Record<string, string>, opt
       const res = await fetch(`${API}${path}?${qs}`, {
         headers: { 'x-api-key': key },
         cache: 'no-store',
-        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? CALL_TIMEOUT_MS),
       });
       const text = await res.text();
       let body: (T & { success?: boolean; message?: string; error?: string }) | null = null;
