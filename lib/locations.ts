@@ -14,6 +14,7 @@
 //                         address. Washington: no political places (White House, Capitol,
 //                         memorials to politicians, Library of Congress, Ford's Theatre) —
 //                         museums, parks, the zoo, food markets, Georgetown and the Wharf instead.
+//   v0.3.0 (2026-12-05) — i0002 moved from Washington to Chicago (20 famous places, same rules).
 
 export interface Place {
   name: string;
@@ -48,32 +49,32 @@ const NEW_YORK: Place[] = [
   { name: 'Coney Island Boardwalk', address: 'Brooklyn, NY' },
 ];
 
-const WASHINGTON: Place[] = [
-  { name: 'National Air and Space Museum', address: '600 Independence Ave SW' },
-  { name: 'Smithsonian National Museum of Natural History', address: '10th St & Constitution Ave NW' },
-  { name: 'National Gallery of Art', address: 'Constitution Ave NW' },
-  { name: 'Smithsonian National Zoo', address: '3001 Connecticut Ave NW' },
-  { name: 'Washington National Cathedral', address: '3101 Wisconsin Ave NW' },
-  { name: 'The Wharf DC', address: '760 Maine Ave SW' },
-  { name: 'Georgetown Waterfront Park', address: '3303 Water St NW' },
-  { name: 'Tidal Basin', address: 'Washington, DC' },
-  { name: 'Dupont Circle', address: 'Washington, DC' },
-  { name: 'Union Market', address: '1309 5th St NE' },
-  { name: 'Eastern Market', address: '225 7th St SE' },
-  { name: 'United States Botanic Garden', address: '100 Maryland Ave SW' },
-  { name: 'Georgetown University', address: '3700 O St NW' },
-  { name: 'Hirshhorn Museum and Sculpture Garden', address: '700 Independence Ave SW' },
-  { name: 'Renwick Gallery', address: '1661 Pennsylvania Ave NW' },
-  { name: 'Rock Creek Park', address: 'Washington, DC' },
-  { name: "Ben's Chili Bowl", address: '1213 U St NW' },
-  { name: 'Exorcist Steps', address: '3600 Prospect St NW' },
-  { name: 'Meridian Hill Park', address: '16th St NW' },
-  { name: 'Smithsonian Castle', address: '1000 Jefferson Dr SW' },
+const CHICAGO: Place[] = [
+  { name: 'Cloud Gate', address: '201 E Randolph St' },
+  { name: 'Millennium Park', address: '201 E Randolph St' },
+  { name: 'Navy Pier', address: '600 E Grand Ave' },
+  { name: 'Skydeck Chicago', address: '233 S Wacker Dr' },
+  { name: '360 CHICAGO', address: '875 N Michigan Ave' },
+  { name: 'The Art Institute of Chicago', address: '111 S Michigan Ave' },
+  { name: 'Buckingham Fountain', address: '301 S Columbus Dr' },
+  { name: 'Chicago Riverwalk', address: 'Chicago, IL' },
+  { name: 'Lincoln Park Zoo', address: '2001 N Clark St' },
+  { name: 'Wrigley Field', address: '1060 W Addison St' },
+  { name: 'Field Museum', address: '1400 S Lake Shore Dr' },
+  { name: 'Shedd Aquarium', address: '1200 S Lake Shore Dr' },
+  { name: 'Adler Planetarium', address: '1300 S Lake Shore Dr' },
+  { name: 'Museum of Science and Industry', address: '5700 S Lake Shore Dr' },
+  { name: 'The Magnificent Mile', address: 'N Michigan Ave' },
+  { name: 'The Chicago Theatre', address: '175 N State St' },
+  { name: 'Garfield Park Conservatory', address: '300 N Central Park Ave' },
+  { name: 'North Avenue Beach', address: '1600 N Lake Shore Dr' },
+  { name: 'Maggie Daley Park', address: '337 E Randolph St' },
+  { name: 'Chicago Water Tower', address: '806 N Michigan Ave' },
 ];
 
 export const ACCOUNT_CITIES: Record<string, AccountCity> = {
   i0001: { city: 'New York', places: NEW_YORK },
-  i0002: { city: 'Washington', places: WASHINGTON },
+  i0002: { city: 'Chicago', places: CHICAGO },
 };
 
 export interface PickedPlace extends Place {
