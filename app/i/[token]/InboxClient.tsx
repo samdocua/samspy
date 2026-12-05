@@ -10,6 +10,10 @@
 //   v0.1.1 (2026-11-29) — accepts share links instagram.com/share/<id>; the link is trimmed of
 //                         spaces and line breaks before the check.
 //   v0.2.0 (2026-11-30) — «Просто ссылка»: any link or text (profile, site …) sent as is.
+//   v0.3.0 (2026-12-05) — links are cleaned on paste (button or long-press «Вставить») and on send:
+//                         an instagram.com link loses everything after «?» / «#» (igsh, utm_source …);
+//                         any other link loses only tracking parameters (utm_*, igsh, fbclid, si …).
+//                         «Очистить» button under both fields empties the field in one tap.
 'use client';
 
 import { useState } from 'react';
@@ -18,6 +22,37 @@ interface Sent {
   url: string;
   state: 'sending' | 'done' | 'error';
   note: string;
+}
+
+/** Tracking parameters dropped from links that are not Instagram's. */
+const TRACK = /^(utm_\w+|igsh|igshid|fbclid|gclid|si|mibextid|ref_src)$/i;
+
+/** Every link in the text without Instagram's added parameters; other text is kept as is. */
+function cleanLinks(text: string): string {
+  return text.replace(/https?:\/\/[^\s]+/gi, (raw) => {
+    try {
+      const u = new URL(raw);
+      if (/(^|\.)instagram\.com$/i.test(u.hostname)) {
+        u.search = '';
+        u.hash = '';
+      } else {
+        for (const k of [...u.searchParams.keys()]) if (TRACK.test(k)) u.searchParams.delete(k);
+      }
+      return u.toString();
+    } catch {
+      return raw;
+    }
+  });
+}
+
+/** onPaste: put the cleaned clipboard text in place of what iOS would paste. */
+function pasteClean(e: React.ClipboardEvent<HTMLTextAreaElement>, set: (v: string) => void) {
+  const t = e.clipboardData.getData('text');
+  if (!t) return;
+  e.preventDefault();
+  const el = e.currentTarget;
+  const v = el.value.slice(0, el.selectionStart) + cleanLinks(t.trim()) + el.value.slice(el.selectionEnd);
+  set(v);
 }
 
 const IG = /instagram\.com\/(?:[\w.]+\/)?(?:share\/(?:(?:p|reel|reels|tv)\/)?|p\/|reels?\/|tv\/)[\w-]{5,}/i;
@@ -34,7 +69,7 @@ export default function InboxClient({ token }: { token: string }) {
     setPlainNote(null);
     try {
       const t = (await navigator.clipboard.readText()).trim();
-      if (t) setPlain(t);
+      if (t) setPlain(cleanLinks(t));
       else setPlainNote({ ok: false, text: 'Буфер пуст.' });
     } catch {
       setPlainNote({ ok: false, text: 'Не дали доступ к буферу — зажми поле и выбери «Вставить».' });
@@ -42,7 +77,7 @@ export default function InboxClient({ token }: { token: string }) {
   }
 
   async function sendPlain() {
-    const text = plain.trim();
+    const text = cleanLinks(plain.trim());
     if (!text) return;
     setPlainBusy(true);
     setPlainNote(null);
@@ -67,7 +102,7 @@ export default function InboxClient({ token }: { token: string }) {
     setHint(null);
     try {
       const t = (await navigator.clipboard.readText()).trim();
-      if (t) setUrl(t);
+      if (t) setUrl(cleanLinks(t));
       else setHint('Буфер пуст.');
     } catch {
       setHint('Не дали доступ к буферу — зажми поле и выбери «Вставить».');
@@ -75,7 +110,7 @@ export default function InboxClient({ token }: { token: string }) {
   }
 
   async function send() {
-    const link = url.replace(/\s+/g, '');
+    const link = cleanLinks(url.replace(/\s+/g, ''));
     if (!IG.test(link)) {
       setHint('Нужна ссылка на пост или Reels из Instagram («Поделиться» → «Копировать ссылку»).');
       return;
@@ -107,6 +142,7 @@ export default function InboxClient({ token }: { token: string }) {
       <textarea
         value={url}
         onChange={(e) => setUrl(e.target.value)}
+        onPaste={(e) => pasteClean(e, setUrl)}
         rows={3}
         inputMode="url"
         placeholder="https://www.instagram.com/reel/…"
@@ -115,6 +151,16 @@ export default function InboxClient({ token }: { token: string }) {
       <div className="mt-3 flex gap-2">
         <button onClick={() => void paste()} className="h-12 flex-1 rounded-xl border border-edge bg-white text-base font-medium">
           Вставить из буфера
+        </button>
+        <button
+          onClick={() => {
+            setUrl('');
+            setHint(null);
+          }}
+          disabled={!url}
+          className="h-12 rounded-xl border border-edge bg-white px-4 text-base font-medium text-red-600 disabled:opacity-40"
+        >
+          Очистить
         </button>
         <button
           onClick={() => void send()}
@@ -145,6 +191,7 @@ export default function InboxClient({ token }: { token: string }) {
         <textarea
           value={plain}
           onChange={(e) => setPlain(e.target.value)}
+          onPaste={(e) => pasteClean(e, setPlain)}
           rows={2}
           placeholder="https://www.instagram.com/username"
           className="mt-4 w-full resize-none rounded-xl border border-edge bg-white px-3 py-3 text-[16px] outline-none focus:border-accent"
@@ -152,6 +199,16 @@ export default function InboxClient({ token }: { token: string }) {
         <div className="mt-3 flex gap-2">
           <button onClick={() => void pastePlain()} className="h-12 flex-1 rounded-xl border border-edge bg-white text-base font-medium">
             Вставить из буфера
+          </button>
+          <button
+            onClick={() => {
+              setPlain('');
+              setPlainNote(null);
+            }}
+            disabled={!plain}
+            className="h-12 rounded-xl border border-edge bg-white px-4 text-base font-medium text-red-600 disabled:opacity-40"
+          >
+            Очистить
           </button>
           <button
             onClick={() => void sendPlain()}
