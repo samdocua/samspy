@@ -14,6 +14,9 @@
 //                         an instagram.com link loses everything after «?» / «#» (igsh, utm_source …);
 //                         any other link loses only tracking parameters (utm_*, igsh, fbclid, si …).
 //                         «Очистить» button under both fields empties the field in one tap.
+//   v0.4.0 (2026-12-10) — «Из галереи»: pick photos / videos in the phone's gallery → uploaded straight
+//                         to storage (signed links, progress per file), shown on the computer as one
+//                         post. Files go as they are (no metadata cleaning). Up to 20 files, 50 MB each.
 'use client';
 
 import { useState } from 'react';
@@ -55,6 +58,31 @@ function pasteClean(e: React.ClipboardEvent<HTMLTextAreaElement>, set: (v: strin
   set(v);
 }
 
+const MAX_FILES = 20;
+const MAX_BYTES = 50 * 1024 * 1024;
+const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} МБ`;
+
+interface Up {
+  name: string;
+  size: number;
+  pct: number;
+  state: 'wait' | 'up' | 'done' | 'error';
+}
+
+/** PUT one file to its signed storage link, reporting progress 0–100. */
+function putFile(url: string, file: File, onPct: (p: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', url);
+    x.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    x.setRequestHeader('x-upsert', 'true');
+    x.upload.onprogress = (e) => e.lengthComputable && onPct(Math.round((e.loaded / e.total) * 100));
+    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve() : reject(new Error(`HTTP ${x.status}`)));
+    x.onerror = () => reject(new Error('сеть'));
+    x.send(file);
+  });
+}
+
 const IG = /instagram\.com\/(?:[\w.]+\/)?(?:share\/(?:(?:p|reel|reels|tv)\/)?|p\/|reels?\/|tv\/)[\w-]{5,}/i;
 
 export default function InboxClient({ token }: { token: string }) {
@@ -64,6 +92,58 @@ export default function InboxClient({ token }: { token: string }) {
   const [plain, setPlain] = useState('');
   const [plainNote, setPlainNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [plainBusy, setPlainBusy] = useState(false);
+  const [ups, setUps] = useState<Up[]>([]);
+  const [galBusy, setGalBusy] = useState(false);
+  const [galNote, setGalNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function sendGallery(list: FileList | null) {
+    const files = Array.from(list ?? []);
+    if (!files.length) return;
+    setGalNote(null);
+    if (files.length > MAX_FILES) {
+      setGalNote({ ok: false, text: `За раз — до ${MAX_FILES} файлов.` });
+      return;
+    }
+    const big = files.filter((f) => f.size > MAX_BYTES);
+    if (big.length) {
+      setGalNote({ ok: false, text: `Больше 50 МБ, не пройдёт: ${big.map((f) => `${f.name} (${mb(f.size)})`).join(', ')}` });
+      return;
+    }
+    setGalBusy(true);
+    setUps(files.map((f) => ({ name: f.name, size: f.size, pct: 0, state: 'wait' })));
+    const set = (i: number, p: Partial<Up>) => setUps((u) => u.map((x, j) => (j === i ? { ...x, ...p } : x)));
+    try {
+      const res = await fetch(`/api/i/${token}/gallery`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })) }),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+      const uploads = j.uploads as { path: string; signedUrl: string }[];
+      for (let i = 0; i < files.length; i++) {
+        set(i, { state: 'up' });
+        try {
+          await putFile(uploads[i].signedUrl, files[i], (pct) => set(i, { pct }));
+          set(i, { state: 'done', pct: 100 });
+        } catch {
+          set(i, { state: 'error' });
+        }
+      }
+      const fin = await fetch(`/api/i/${token}/gallery/${j.id}`, { method: 'POST' });
+      const r = await fin.json();
+      if (!fin.ok) throw new Error(r.error ?? `HTTP ${fin.status}`);
+      setGalNote(
+        r.files
+          ? { ok: !r.missing, text: r.missing ? `На компе ${r.files}, не загрузилось ${r.missing}` : `На компе ✓ ${r.files} ${r.files === 1 ? 'файл' : 'файла(ов)'}` }
+          : { ok: false, text: 'Не загрузилось — попробуй ещё раз.' }
+      );
+    } catch (e) {
+      setGalNote({ ok: false, text: (e as Error).message });
+    } finally {
+      setGalBusy(false);
+    }
+  }
 
   async function pastePlain() {
     setPlainNote(null);
@@ -185,6 +265,47 @@ export default function InboxClient({ token }: { token: string }) {
           ))}
         </ul>
       )}
+      <div className="mt-10 border-t border-edge pt-6">
+        <h2 className="text-lg font-semibold">Из галереи</h2>
+        <p className="mt-1 text-sm text-muted">Фото и видео с телефона — придут на комп как есть, в исходном качестве. До {MAX_FILES} файлов за раз, каждый до 50 МБ.</p>
+        <label
+          className={`mt-4 flex h-12 w-full cursor-pointer items-center justify-center rounded-xl bg-accent text-base font-semibold text-white ${galBusy ? 'pointer-events-none opacity-50' : ''}`}
+        >
+          {galBusy ? 'Загружаю…' : 'Выбрать фото / видео'}
+          <input
+            type="file"
+            accept="image/*,video/*"
+            multiple
+            className="hidden"
+            disabled={galBusy}
+            onChange={(e) => {
+              void sendGallery(e.target.files);
+              e.target.value = '';
+            }}
+          />
+        </label>
+        {ups.length > 0 && (
+          <ul className="mt-3 space-y-1.5">
+            {ups.map((u, i) => (
+              <li key={`${u.name}-${i}`} className="rounded-lg border border-edge bg-white px-3 py-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate">{u.name}</span>
+                  <span className={`shrink-0 ${u.state === 'error' ? 'text-red-600' : u.state === 'done' ? 'text-green-700' : 'text-muted'}`}>
+                    {u.state === 'error' ? 'ошибка' : u.state === 'done' ? '✓' : u.state === 'up' ? `${u.pct}%` : mb(u.size)}
+                  </span>
+                </div>
+                {u.state === 'up' && (
+                  <div className="mt-1 h-1 overflow-hidden rounded bg-gray-100">
+                    <div className="h-full bg-accent" style={{ width: `${u.pct}%` }} />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {galNote && <p className={`mt-2 text-sm ${galNote.ok ? 'text-green-700' : 'text-red-600'}`}>{galNote.text}</p>}
+      </div>
+
       <div className="mt-10 border-t border-edge pt-6">
         <h2 className="text-lg font-semibold">Просто ссылка</h2>
         <p className="mt-1 text-sm text-muted">Профиль, сайт, любая ссылка или текст — придёт на комп как есть, ничего не скачивается.</p>

@@ -11,6 +11,8 @@
 //   v0.1.0 (2026-11-29) — initial.
 //   v0.2.0 (2026-11-30) — «Ссылки с айфона» above the posts: links / text sent with «Просто ссылка»
 //                         (Instagram profile shown as @name), «Скопировать», ✕.
+//   v0.3.0 (2026-12-10) — «📱 Из галереи» posts (photos / videos uploaded from the phone's gallery):
+//                         downloaded as they are, without metadata cleaning; «⏳ Загружается с телефона…».
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
@@ -20,10 +22,19 @@ import type { InboxFile, InboxLink, InboxPost } from '@/lib/inbox';
 
 const btnCls = 'rounded-lg border border-edge bg-white px-3 py-1.5 text-sm font-medium disabled:opacity-40';
 
-async function saveClean(f: InboxFile) {
+async function saveClean(f: InboxFile, raw = false) {
   const res = await fetch(f.url, { cache: 'no-store' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const blob = await res.blob();
+  if (raw) {
+    // gallery files: as they came from the phone
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = f.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return;
+  }
   const r = await cleanMedia(new File([blob], f.name, { type: blob.type || (f.kind === 'video' ? 'video/mp4' : 'image/jpeg') }));
   const name = f.name.replace(/\.\w+$/, `.${r.ext}`);
   const a = document.createElement('a');
@@ -127,10 +138,10 @@ export default function FromPhoneView({ visible }: { visible: boolean }) {
     }
   }
 
-  async function saveOne(f: InboxFile) {
+  async function saveOne(f: InboxFile, raw = false) {
     setBusy(f.url);
     try {
-      await saveClean(f);
+      await saveClean(f, raw);
     } catch (e) {
       setError(`${f.name}: ${(e as Error).message}`);
     } finally {
@@ -142,7 +153,7 @@ export default function FromPhoneView({ visible }: { visible: boolean }) {
     setBusy(p.id);
     try {
       for (const f of p.files) {
-        await saveClean(f);
+        await saveClean(f, p.source === 'gallery');
         await new Promise((r) => setTimeout(r, 400));
       }
     } catch (e) {
@@ -235,10 +246,16 @@ export default function FromPhoneView({ visible }: { visible: boolean }) {
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-sm font-medium">
-                  {p.owner ? `@${p.owner}` : 'Instagram'}{' '}
-                  <a href={p.url} target="_blank" rel="noreferrer" className="font-normal text-muted hover:underline">
-                    {p.shortcode}
-                  </a>
+                  {p.source === 'gallery' ? (
+                    '📱 Из галереи'
+                  ) : (
+                    <>
+                      {p.owner ? `@${p.owner}` : 'Instagram'}{' '}
+                      <a href={p.url} target="_blank" rel="noreferrer" className="font-normal text-muted hover:underline">
+                        {p.shortcode}
+                      </a>
+                    </>
+                  )}
                 </p>
                 <p className="text-xs text-muted">
                   {ago(p.created_at)}
@@ -254,7 +271,7 @@ export default function FromPhoneView({ visible }: { visible: boolean }) {
                   </button>
                 )}
                 {p.status === 'done' && p.files.length === 1 && (
-                  <button className={`${btnCls} !border-accent !bg-accent text-white`} disabled={busy !== null} onClick={() => void saveOne(p.files[0])}>
+                  <button className={`${btnCls} !border-accent !bg-accent text-white`} disabled={busy !== null} onClick={() => void saveOne(p.files[0], p.source === 'gallery')}>
                     {busy === p.files[0].url ? 'Сохраняю…' : 'Скачать'}
                   </button>
                 )}
@@ -264,8 +281,9 @@ export default function FromPhoneView({ visible }: { visible: boolean }) {
               </div>
             </div>
 
-            {p.status === 'pending' && <p className="mt-3 text-sm">⏳ Скачиваю с Instagram…</p>}
-            {p.status === 'error' && <p className="mt-3 text-sm text-red-600">Не скачалось: {p.error}</p>}
+            {p.status === 'pending' && <p className="mt-3 text-sm">{p.source === 'gallery' ? '⏳ Загружается с телефона…' : '⏳ Скачиваю с Instagram…'}</p>}
+            {p.status === 'error' && <p className="mt-3 text-sm text-red-600">{p.source === 'gallery' ? 'Не загрузилось' : 'Не скачалось'}: {p.error}</p>}
+            {p.status === 'done' && p.error && <p className="mt-3 text-sm text-amber-700">{p.error}</p>}
 
             {p.status === 'done' && (
               <div className="mt-3 flex gap-3 overflow-x-auto pb-1">
@@ -280,7 +298,7 @@ export default function FromPhoneView({ visible }: { visible: boolean }) {
                       )}
                     </div>
                     {p.files.length > 1 && (
-                      <button className="mt-1 w-full text-xs text-accent hover:underline disabled:opacity-40" disabled={busy !== null} onClick={() => void saveOne(f)}>
+                      <button className="mt-1 w-full text-xs text-accent hover:underline disabled:opacity-40" disabled={busy !== null} onClick={() => void saveOne(f, p.source === 'gallery')}>
                         {busy === f.url ? 'Сохраняю…' : `Скачать ${f.name.match(/_(\d+)\.\w+$/)?.[1] ?? ''}`}
                       </button>
                     )}

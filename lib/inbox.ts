@@ -8,6 +8,9 @@
 //                     bucket 'shares' under inbox/<id>/, caption and author kept
 //   listInbox()       recent received posts with public file URLs (expired ones are removed)
 //   deleteInboxPost() removes the files and the row
+//   startGallery() / finishGallery()  «Из галереи»: the phone asks for signed upload links, uploads
+//                     its files straight into the bucket (past Vercel's 4.5 MB body limit), then
+//                     reports done; files are kept as they are (no metadata cleaning)
 //   addInboxLink() / listInboxLinks() / deleteInboxLink()  «Просто ссылка»: any link or text from the
 //                     phone, kept as is (nothing downloaded, no credits)
 //
@@ -16,6 +19,9 @@
 //   v0.1.1 (2026-11-29) — new Instagram share links instagram.com/share/<id> (what «Копировать
 //                         ссылку» gives now) are resolved by their redirect to /reel|p/<code>.
 //   v0.2.0 (2026-11-30) — «Просто ссылка» (table inbox_links).
+//   v0.3.0 (2026-12-10) — «Из галереи» (inbox_posts.source = 'gallery', migration 034): up to 20
+//                         files, 50 MB each (Supabase Free limit), named gallery_<date>_01.<ext>;
+//                         .mov / .mp4 / .m4v / .webm count as video.
 
 import { randomBytes } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -47,6 +53,7 @@ async function resolveShare(raw: string): Promise<string | null> {
 
 export interface InboxRow {
   id: string;
+  source: 'instagram' | 'gallery';
   url: string;
   status: 'pending' | 'done' | 'error';
   error: string | null;
@@ -201,8 +208,13 @@ export async function cleanupInbox(sb: SupabaseClient) {
   if (data?.length) await removeRows(sb, data);
 }
 
+const VIDEO_EXT = /^(mp4|mov|m4v|webm|3gp)$/i;
+
 export function toPublic(sb: SupabaseClient, r: InboxRow): InboxPost {
-  const base = safe([r.owner, r.shortcode].filter(Boolean).join('_') || 'instagram');
+  const base =
+    r.source === 'gallery'
+      ? `gallery_${r.created_at.slice(0, 16).replace(/[-:]/g, '').replace('T', '_')}`
+      : safe([r.owner, r.shortcode].filter(Boolean).join('_') || 'instagram');
   return {
     ...r,
     files: r.files.map((path, i) => {
@@ -210,7 +222,7 @@ export function toPublic(sb: SupabaseClient, r: InboxRow): InboxPost {
       return {
         name: r.files.length > 1 ? `${base}_${String(i + 1).padStart(2, '0')}.${ext}` : `${base}.${ext}`,
         url: sb.storage.from(BUCKET).getPublicUrl(path).data.publicUrl,
-        kind: ext === 'mp4' ? 'video' : 'image',
+        kind: VIDEO_EXT.test(ext) ? 'video' : 'image',
       };
     }),
   };
@@ -225,15 +237,99 @@ export async function listInbox(sb: SupabaseClient, limit = 40): Promise<InboxPo
     .limit(limit)
     .returns<InboxRow[]>();
   if (error) throw new Error(error.message);
-  const stale = Date.now() - 6 * 60_000; // a download never takes that long — the function died
+  // a download never takes that long — the function died; an upload from the phone gets longer
+  const stale = (r: InboxRow) => Date.now() - (r.source === 'gallery' ? 30 : 6) * 60_000;
   return (data ?? []).map((r) =>
-    toPublic(sb, r.status === 'pending' && new Date(r.created_at).getTime() < stale ? { ...r, status: 'error', error: 'не докачалось, отправь ссылку ещё раз' } : r)
+    toPublic(
+      sb,
+      r.status === 'pending' && new Date(r.created_at).getTime() < stale(r)
+        ? { ...r, status: 'error', error: r.source === 'gallery' ? 'не догрузилось с телефона, отправь ещё раз' : 'не докачалось, отправь ссылку ещё раз' }
+        : r
+    )
   );
 }
 
 export async function deleteInboxPost(sb: SupabaseClient, id: string): Promise<void> {
   const { data } = await sb.from('inbox_posts').select('id,files').eq('id', id).maybeSingle<Pick<InboxRow, 'id' | 'files'>>();
   if (data) await removeRows(sb, [data]);
+}
+
+// --- «Из галереи» -----------------------------------------------------------------------------
+
+export const GALLERY_MAX_FILES = 20;
+export const GALLERY_MAX_BYTES = 50 * 1024 * 1024;
+
+export interface GalleryFileIn {
+  name: string;
+  type: string;
+  size: number;
+}
+
+export interface GalleryUpload {
+  path: string;
+  signedUrl: string;
+}
+
+function extOf(f: GalleryFileIn): string {
+  const fromName = f.name.split('.').pop()?.toLowerCase() ?? '';
+  if (/^[a-z0-9]{2,5}$/.test(fromName) && fromName !== f.name.toLowerCase()) return fromName === 'jpeg' ? 'jpg' : fromName;
+  const t = f.type.toLowerCase();
+  if (t.includes('quicktime')) return 'mov';
+  if (t.startsWith('video/')) return t.split('/')[1].replace(/[^a-z0-9]/g, '') || 'mp4';
+  if (t.includes('png')) return 'png';
+  if (t.includes('heic')) return 'heic';
+  if (t.includes('webp')) return 'webp';
+  return 'jpg';
+}
+
+/** A pending gallery post with one signed upload link per file. */
+export async function startGallery(sb: SupabaseClient, files: GalleryFileIn[]): Promise<{ id: string; uploads: GalleryUpload[] }> {
+  if (!Array.isArray(files) || !files.length) throw new Error('Не выбрано ни одного файла.');
+  if (files.length > GALLERY_MAX_FILES) throw new Error(`За раз — до ${GALLERY_MAX_FILES} файлов.`);
+  const big = files.filter((f) => !(f.size > 0) || f.size > GALLERY_MAX_BYTES);
+  if (big.length) throw new Error(`Больше 50 МБ: ${big.map((f) => f.name).join(', ')}`);
+  await cleanupInbox(sb).catch(() => {});
+  const { data: row, error } = await sb
+    .from('inbox_posts')
+    .insert({ url: 'gallery', source: 'gallery', shortcode: null })
+    .select('id')
+    .single<{ id: string }>();
+  if (error || !row) throw new Error(error?.message ?? 'не удалось начать загрузку');
+  const uploads: GalleryUpload[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const path = `inbox/${row.id}/${String(i + 1).padStart(2, '0')}.${extOf(files[i])}`;
+    const { data, error: e } = await sb.storage.from(BUCKET).createSignedUploadUrl(path, { upsert: true });
+    if (e || !data) {
+      await sb.from('inbox_posts').delete().eq('id', row.id);
+      throw new Error(`хранилище: ${e?.message ?? 'нет ссылки'}`);
+    }
+    uploads.push({ path, signedUrl: data.signedUrl });
+  }
+  await sb.from('inbox_posts').update({ files: uploads.map((u) => u.path) }).eq('id', row.id);
+  return { id: row.id, uploads };
+}
+
+/** The phone finished: keep the files that actually arrived; none → error. */
+export async function finishGallery(sb: SupabaseClient, id: string): Promise<{ files: number; missing: number }> {
+  const { data: row } = await sb
+    .from('inbox_posts')
+    .select('id,files,source,status')
+    .eq('id', id)
+    .maybeSingle<Pick<InboxRow, 'id' | 'files' | 'source' | 'status'>>();
+  if (!row || row.source !== 'gallery') throw new Error('загрузка не найдена');
+  const { data: listed } = await sb.storage.from(BUCKET).list(`inbox/${id}`, { limit: 100 });
+  const have = new Set((listed ?? []).map((o) => `inbox/${id}/${o.name}`));
+  const files = row.files.filter((p) => have.has(p));
+  const missing = row.files.length - files.length;
+  if (!files.length) {
+    await sb.from('inbox_posts').update({ status: 'error', error: 'файлы не загрузились', files: [] }).eq('id', id);
+  } else {
+    await sb
+      .from('inbox_posts')
+      .update({ status: 'done', files, error: missing ? `не загрузилось файлов: ${missing}` : null })
+      .eq('id', id);
+  }
+  return { files: files.length, missing };
 }
 
 // --- «Просто ссылка» -------------------------------------------------------------------------
