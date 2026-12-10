@@ -17,6 +17,7 @@
 //   v0.4.0 (2026-12-10) — «Из галереи»: pick photos / videos in the phone's gallery → uploaded straight
 //                         to storage (signed links, progress per file), shown on the computer as one
 //                         post. Files go as they are (no metadata cleaning). Up to 20 files, 50 MB each.
+//   v0.4.1 (2026-12-10) — «Из галереи» moved below «Просто ссылка».
 'use client';
 
 import { useState } from 'react';
@@ -266,6 +267,42 @@ export default function InboxClient({ token }: { token: string }) {
         </ul>
       )}
       <div className="mt-10 border-t border-edge pt-6">
+        <h2 className="text-lg font-semibold">Просто ссылка</h2>
+        <p className="mt-1 text-sm text-muted">Профиль, сайт, любая ссылка или текст — придёт на комп как есть, ничего не скачивается.</p>
+        <textarea
+          value={plain}
+          onChange={(e) => setPlain(e.target.value)}
+          onPaste={(e) => pasteClean(e, setPlain)}
+          rows={2}
+          placeholder="https://www.instagram.com/username"
+          className="mt-4 w-full resize-none rounded-xl border border-edge bg-white px-3 py-3 text-[16px] outline-none focus:border-accent"
+        />
+        <div className="mt-3 flex gap-2">
+          <button onClick={() => void pastePlain()} className="h-12 flex-1 rounded-xl border border-edge bg-white text-base font-medium">
+            Вставить из буфера
+          </button>
+          <button
+            onClick={() => {
+              setPlain('');
+              setPlainNote(null);
+            }}
+            disabled={!plain}
+            className="h-12 rounded-xl border border-edge bg-white px-4 text-base font-medium text-red-600 disabled:opacity-40"
+          >
+            Очистить
+          </button>
+          <button
+            onClick={() => void sendPlain()}
+            disabled={!plain.trim() || plainBusy}
+            className="h-12 flex-1 rounded-xl bg-gray-900 text-base font-semibold text-white disabled:opacity-50"
+          >
+            {plainBusy ? '…' : 'Отправить'}
+          </button>
+        </div>
+        {plainNote && <p className={`mt-2 text-sm ${plainNote.ok ? 'text-green-700' : 'text-red-600'}`}>{plainNote.text}</p>}
+      </div>
+
+      <div className="mt-10 border-t border-edge pt-6">
         <h2 className="text-lg font-semibold">Из галереи</h2>
         <p className="mt-1 text-sm text-muted">Фото и видео с телефона — придут на комп как есть, в исходном качестве. До {MAX_FILES} файлов за раз, каждый до 50 МБ.</p>
         <label
@@ -304,42 +341,6 @@ export default function InboxClient({ token }: { token: string }) {
           </ul>
         )}
         {galNote && <p className={`mt-2 text-sm ${galNote.ok ? 'text-green-700' : 'text-red-600'}`}>{galNote.text}</p>}
-      </div>
-
-      <div className="mt-10 border-t border-edge pt-6">
-        <h2 className="text-lg font-semibold">Просто ссылка</h2>
-        <p className="mt-1 text-sm text-muted">Профиль, сайт, любая ссылка или текст — придёт на комп как есть, ничего не скачивается.</p>
-        <textarea
-          value={plain}
-          onChange={(e) => setPlain(e.target.value)}
-          onPaste={(e) => pasteClean(e, setPlain)}
-          rows={2}
-          placeholder="https://www.instagram.com/username"
-          className="mt-4 w-full resize-none rounded-xl border border-edge bg-white px-3 py-3 text-[16px] outline-none focus:border-accent"
-        />
-        <div className="mt-3 flex gap-2">
-          <button onClick={() => void pastePlain()} className="h-12 flex-1 rounded-xl border border-edge bg-white text-base font-medium">
-            Вставить из буфера
-          </button>
-          <button
-            onClick={() => {
-              setPlain('');
-              setPlainNote(null);
-            }}
-            disabled={!plain}
-            className="h-12 rounded-xl border border-edge bg-white px-4 text-base font-medium text-red-600 disabled:opacity-40"
-          >
-            Очистить
-          </button>
-          <button
-            onClick={() => void sendPlain()}
-            disabled={!plain.trim() || plainBusy}
-            className="h-12 flex-1 rounded-xl bg-gray-900 text-base font-semibold text-white disabled:opacity-50"
-          >
-            {plainBusy ? '…' : 'Отправить'}
-          </button>
-        </div>
-        {plainNote && <p className={`mt-2 text-sm ${plainNote.ok ? 'text-green-700' : 'text-red-600'}`}>{plainNote.text}</p>}
       </div>
 
       <p className="mt-8 text-xs text-muted">Совет: «Поделиться» → «На экран Домой», чтобы открывать эту страницу одной иконкой.</p>
