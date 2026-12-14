@@ -5,12 +5,14 @@
 // profile, nose to the LEFT edge), the variant from «glasses» / «no_glasses» in the name or folder.
 // Frame 03 (front) of each variant is its master reference and is not checked itself.
 // Pick providers (Claude + a second opinion Gemini / GPT) → «Проверить»: every image is downscaled in
-// the browser (long side ≤ 1568 px, JPEG q85) and sent to /api/persona/check as reference + up to 4
+// the browser (long side ≤ 1024 px, JPEG q85) and sent to /api/persona/check as reference + up to 8
 // frames per request, per provider. Result table: frame × provider, status colour, issues;
 // «Скопировать отчёт» puts a plain-text report in the clipboard. Images are not stored anywhere.
 //
 // Version history:
 //   v0.1.0 (2026-12-14) — initial.
+//   v0.2.0 (2026-12-14) — cheaper: images 1024 px, 8 frames per request; a model choice per provider
+//                         (Claude Sonnet / Haiku, Gemini Flash / Flash-Lite) to compare cheap models.
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
@@ -43,8 +45,20 @@ const PROVIDERS: { id: Provider; label: string }[] = [
   { id: 'gemini', label: 'Gemini' },
   { id: 'openai', label: 'GPT' },
 ];
-const CHUNK = 4;
-const MAX_SIDE = 1568;
+const CHUNK = 8;
+const MAX_SIDE = 1024;
+// '' = the server's default model for the provider
+const MODEL_CHOICES: Record<Provider, { id: string; label: string }[]> = {
+  claude: [
+    { id: '', label: 'Sonnet' },
+    { id: 'claude-haiku-5-5', label: 'Haiku (дешевле)' },
+  ],
+  gemini: [
+    { id: '', label: 'Flash' },
+    { id: 'gemini-3.5-flash-lite', label: 'Flash-Lite (дешевле)' },
+  ],
+  openai: [{ id: '', label: 'по умолчанию' }],
+};
 const DEFAULT_ACCESSORY = 'thick glossy black rectangular frame, small silver rivets at outer corners';
 const btnCls = 'rounded-lg border border-edge bg-white px-3 py-1.5 text-sm font-medium disabled:opacity-40';
 const STATUS_CLS: Record<Cell['status'], string> = {
@@ -56,7 +70,7 @@ const STATUS_CLS: Record<Cell['status'], string> = {
 };
 const STATUS_LABEL: Record<Cell['status'], string> = { ok: '✓ ok', warn: '⚠ warn', fail: '✕ fail', error: 'ошибка', pending: '…' };
 
-/** Long side ≤ 1568 px, JPEG q85, as a data URL. */
+/** Long side ≤ 1024 px, JPEG q85, as a data URL. */
 async function shrink(file: File): Promise<string> {
   const bmp = await createImageBitmap(file);
   const k = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
@@ -73,6 +87,8 @@ const cellKey = (variant: string, id: string, p: Provider) => `${variant}|${id}|
 export default function PersonaView() {
   const [frames, setFrames] = useState<Frame[]>([]);
   const [providers, setProviders] = useState<Provider[]>(['claude', 'gemini']);
+  const [picked, setPicked] = useState<Record<Provider, string>>({ claude: '', gemini: '', openai: '' });
+  const [used, setUsed] = useState<Partial<Record<Provider, string>>>({}); // model that answered
   const [accessory, setAccessory] = useState(DEFAULT_ACCESSORY);
   const [cells, setCells] = useState<Record<string, Cell>>({});
   const [summaries, setSummaries] = useState<string[]>([]);
@@ -144,6 +160,7 @@ export default function PersonaView() {
       return;
     }
     setBusy(true);
+    setUsed({});
     const init: Record<string, Cell> = {};
     for (const v of variants) for (const f of toCheck(v)) for (const p of active) init[cellKey(v, f.id, p)] = { status: 'pending', issues: [] };
     setCells(init);
@@ -169,6 +186,7 @@ export default function PersonaView() {
                   body: JSON.stringify({
                     mode: 'persona',
                     provider: p,
+                    model: picked[p] || undefined,
                     reference: ref,
                     variant: v,
                     accessory: v === 'glasses' && accessory.trim() ? accessory.trim() : undefined,
@@ -181,6 +199,7 @@ export default function PersonaView() {
                   return;
                 }
                 if (!res.ok) throw new Error(j.error ?? `HTTP ${res.status}`);
+                if (j.model) setUsed((u) => ({ ...u, [p]: j.model }));
                 set(
                   Object.fromEntries(
                     (j.results as { id: string; status: Status; issues: Issue[] }[]).map((r) => [cellKey(v, r.id, p), { status: r.status, issues: r.issues }])
@@ -213,7 +232,7 @@ export default function PersonaView() {
 
   async function copyReport() {
     const lines: string[] = [`Проверка персонажа — ${new Date().toLocaleString('ru-RU')}`];
-    lines.push(`Модели: ${shown.map((p) => `${PROVIDERS.find((x) => x.id === p)!.label} (${env?.models?.[p] ?? '?'})`).join(', ')}`);
+    lines.push(`Модели: ${shown.map((p) => `${PROVIDERS.find((x) => x.id === p)!.label} (${used[p] ?? env?.models?.[p] ?? '?'})`).join(', ')}`);
     for (const v of variants) {
       lines.push('', `## ${v}`);
       for (const f of toCheck(v)) {
@@ -278,6 +297,20 @@ export default function PersonaView() {
                 />
                 {p.label}
                 {env?.keys?.[p.id] === false && <span className="text-xs">(нет ключа)</span>}
+                {MODEL_CHOICES[p.id].length > 1 && (
+                  <select
+                    value={picked[p.id]}
+                    disabled={busy}
+                    onChange={(e) => setPicked((m) => ({ ...m, [p.id]: e.target.value }))}
+                    className="ml-1 rounded border border-edge bg-white px-1 py-0.5 text-xs"
+                  >
+                    {MODEL_CHOICES[p.id].map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </label>
             ))}
           </span>
@@ -318,7 +351,7 @@ export default function PersonaView() {
                   <th className="w-64 p-2">Ожидаемый ракурс</th>
                   {(shown.length ? shown : providers).map((p) => (
                     <th key={p} className="p-2">
-                      {PROVIDERS.find((x) => x.id === p)!.label} <span className="font-normal">{env?.models?.[p]}</span>
+                      {PROVIDERS.find((x) => x.id === p)!.label} <span className="font-normal">{used[p] ?? (picked[p] || env?.models?.[p])}</span>
                     </th>
                   ))}
                 </tr>

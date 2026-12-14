@@ -6,7 +6,8 @@
 //                        + summary + tokens + cost_usd.
 //
 // Providers, called directly with SamSpy's own keys (no fal / OpenRouter):
-//   claude  ANTHROPIC_API_KEY, model PERSONA_CHECK_MODEL (default claude-sonnet-5-5)
+//   claude  ANTHROPIC_API_KEY, model PERSONA_CHECK_MODEL (default claude-sonnet-5-5); `model` in the
+//           request overrides it (e.g. claude-haiku-5-5), likewise for gemini / openai
 //   gemini  GEMINI_API_KEY (paid tier: Google does not train on it), model GEMINI_CHECK_MODEL
 //           (default gemini-3.8-flash), images as inline_data, responseMimeType JSON, thinking left on
 //   openai  OPENAI_API_KEY, model OPENAI_CHECK_MODEL (default gpt-5.4-mini); no key → skipped
@@ -17,6 +18,11 @@
 //
 // Version history:
 //   v0.1.0 (2026-12-14) — initial.
+//   v0.2.0 (2026-12-14) — cheaper: optional `model` per request (e.g. claude-haiku-5-5,
+//                         gemini-3.5-flash-lite) to compare cheap models; up to 8 frames per request;
+//                         Claude: instructions + reference first, marked for prompt caching (repeated
+//                         in every request of a run → billed at 10 %); cache tokens in the cost.
+//                         Prompt: glare / haze that hides the eyes is «fail», not «warn».
 
 export type Provider = 'claude' | 'gemini' | 'openai';
 export type Status = 'ok' | 'warn' | 'fail';
@@ -39,6 +45,7 @@ export interface FrameIn {
 }
 export interface CheckInput {
   provider: Provider;
+  model?: string; // override of MODELS[provider], same provider only
   reference: string; // data URL
   variant: string;
   accessory?: string;
@@ -66,22 +73,31 @@ export const KEYS: Record<Provider, string | undefined> = {
   openai: process.env.OPENAI_API_KEY,
 };
 
-export const MAX_FRAMES = 4;
+export const MAX_FRAMES = 8;
+
+/** a model name the caller may pick for this provider */
+export const MODEL_RE: Record<Provider, RegExp> = {
+  claude: /^claude-[a-z0-9.-]{3,40}$/,
+  gemini: /^gemini-[a-z0-9.-]{3,40}$/,
+  openai: /^(gpt|o\d)[a-z0-9.-]{1,40}$/,
+};
 const DATA_URL_RE = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/;
 
-// USD per 1M tokens: [input, output]
+// USD per 1M tokens: [input, output]; Claude cache: write ×1.25, read ×0.1 of input
 const PRICES: [RegExp, number, number][] = [
   [/haiku-5/, 0.1, 0.5],
   [/sonnet-5/, 2, 10],
   [/opus-5/, 4, 20],
-  [/gemini-3\.[5-8]-flash-lite/, 0.3, 1.5],
-  [/gemini-3\.[6-8]-flash/, 1.5, 7.5],
+  [/gemini-3\.[1-8]-flash-lite/, 0.3, 1.5],
+  [/gemini-3\.[5-8]-flash/, 1.5, 7.5],
   [/gpt-6\.2-astra/, 8, 40],
   [/gpt-6\.[12]-sol/, 2, 10],
 ];
-function costOf(model: string, inp: number, out: number): number | null {
+function costOf(model: string, r: Raw): number | null {
   const p = PRICES.find(([re]) => re.test(model.toLowerCase()));
-  return p ? Math.round(((inp * p[1] + out * p[2]) / 1e6) * 1e6) / 1e6 : null;
+  if (!p) return null;
+  const usd = r.inp * p[1] + r.cacheWrite * p[1] * 1.25 + r.cacheRead * p[1] * 0.1 + r.out * p[2];
+  return Math.round((usd / 1e6) * 1e6) / 1e6;
 }
 
 export class CheckError extends Error {
@@ -99,12 +115,12 @@ For EACH image check:
 3. consistency — same hair (color, length, part), same clothing and jewelry as Image 1; nothing added or missing.
 4. accessory — ${accessory ? `the accessory «${accessory}» must be identical to Image 1: shape, thickness, color, details; correct perspective; temples over the ears; lenses clear, no milky glare hiding the eyes.` : '(no accessory in this variant — skip; but report glasses or other accessories that appear although Image 1 has none).'}
 5. artifact — extra/deformed hands or fingers, doubled hair strands, text, watermarks, stains on the plain light grey background, halos after upscaling.
-Severity: "fail" if an ordinary viewer would notice it or it breaks the reference (wrong direction, other person, eyes hidden); small things visible only zoomed in are "warn". Do not invent problems. Also report a sleepy / half-closed or unfocused look as "warn" (identity) when Image 1 has open, alert eyes.
+Severity: "fail" if an ordinary viewer would notice it or it breaks the reference (wrong direction, other person, eyes hidden); small things visible only zoomed in are "warn". Glare, milky haze or reflections on the lenses that hide part of an eye or change its look (iris color, pupil) are always "fail". Do not invent problems. Also report a sleepy / half-closed or unfocused look as "warn" (identity) when Image 1 has open, alert eyes.
 Write every message in Russian, at most 20 words, saying where exactly in the image.
 Answer with ONLY this JSON, one entry per checked image (not for Image 1), in the same order:
 {"results":[{"id":"<id>","status":"ok|warn|fail","issues":[{"type":"identity|angle|consistency|accessory|artifact|other","severity":"warn|fail","message":"..."}]}],"summary":"1–2 sentences in Russian about the whole set"}`;
 
-type Part = { kind: 'text'; text: string } | { kind: 'image'; mime: string; data: string; url: string };
+type Part = ({ kind: 'text'; text: string } | { kind: 'image'; mime: string; data: string; url: string }) & { cache?: boolean };
 
 function img(url: string, what: string): Part {
   const m = DATA_URL_RE.exec(url);
@@ -112,22 +128,27 @@ function img(url: string, what: string): Part {
   return { kind: 'image', mime: m[1], data: m[2], url };
 }
 
+// Instructions and the reference come first and stay the same in every request of a run, so Claude
+// can serve them from its prompt cache; the frames follow.
 function buildParts(input: CheckInput): Part[] {
   const parts: Part[] = [
+    { kind: 'text', text: PROMPT(input.accessory?.trim() || undefined) },
     { kind: 'text', text: `Image 1 — MASTER reference, front view. Variant: ${input.variant || 'default'}${input.accessory ? `; accessory: ${input.accessory}` : ''}.` },
-    img(input.reference, 'reference'),
+    { ...img(input.reference, 'reference'), cache: true },
   ];
   input.images.forEach((f, i) => {
     parts.push({ kind: 'text', text: `Image ${i + 2} — id "${f.id}", expected angle: ${f.expected || 'not specified'}.` });
     parts.push(img(f.image, `кадр ${f.id}`));
   });
-  parts.push({ kind: 'text', text: PROMPT(input.accessory?.trim() || undefined) });
+  parts.push({ kind: 'text', text: `Now check images 2–${input.images.length + 1} and answer with the JSON only.` });
   return parts;
 }
 
 interface Raw {
   text: string;
-  inp: number;
+  inp: number; // uncached input
+  cacheWrite: number;
+  cacheRead: number;
   out: number;
 }
 
@@ -141,9 +162,10 @@ async function askClaude(parts: Part[], model: string, key: string): Promise<Raw
       messages: [
         {
           role: 'user',
-          content: parts.map((p) =>
-            p.kind === 'text' ? { type: 'text', text: p.text } : { type: 'image', source: { type: 'base64', media_type: p.mime, data: p.data } }
-          ),
+          content: parts.map((p) => ({
+            ...(p.kind === 'text' ? { type: 'text', text: p.text } : { type: 'image', source: { type: 'base64', media_type: p.mime, data: p.data } }),
+            ...(p.cache ? { cache_control: { type: 'ephemeral' } } : {}),
+          })),
         },
       ],
     }),
@@ -151,10 +173,15 @@ async function askClaude(parts: Part[], model: string, key: string): Promise<Raw
     signal: AbortSignal.timeout(240_000),
   });
   if (!res.ok) throw new CheckError(`Claude HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`, res.status === 429 ? 429 : 502);
-  const j = (await res.json()) as { content?: { type: string; text?: string }[]; usage?: { input_tokens?: number; output_tokens?: number } };
+  const j = (await res.json()) as {
+    content?: { type: string; text?: string }[];
+    usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
+  };
   return {
     text: (j.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n'),
     inp: j.usage?.input_tokens ?? 0,
+    cacheWrite: j.usage?.cache_creation_input_tokens ?? 0,
+    cacheRead: j.usage?.cache_read_input_tokens ?? 0,
     out: j.usage?.output_tokens ?? 0,
   };
 }
@@ -185,6 +212,8 @@ async function askGemini(parts: Part[], model: string, key: string): Promise<Raw
   return {
     text: (j.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join(''),
     inp: u.promptTokenCount ?? 0,
+    cacheWrite: 0,
+    cacheRead: 0,
     out: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0),
   };
 }
@@ -213,6 +242,8 @@ async function askOpenAI(parts: Part[], model: string, key: string): Promise<Raw
   return {
     text: String(j?.choices?.[0]?.message?.content ?? ''),
     inp: j?.usage?.prompt_tokens ?? 0,
+    cacheWrite: 0,
+    cacheRead: 0,
     out: j?.usage?.completion_tokens ?? 0,
   };
 }
@@ -257,7 +288,9 @@ function parse(raw: string, ids: string[]): { results: FrameResult[]; summary: s
 
 export async function checkPersona(input: CheckInput): Promise<CheckOutput> {
   const key = KEYS[input.provider];
-  const model = MODELS[input.provider];
+  const want = input.model?.trim().toLowerCase();
+  if (want && !MODEL_RE[input.provider].test(want)) throw new CheckError(`модель «${input.model}» не подходит к ${input.provider}`, 400);
+  const model = want || MODELS[input.provider];
   if (!key) throw new CheckError(`ключ для ${input.provider} не задан`, 400);
   if (!input.images?.length) throw new CheckError('нет кадров', 400);
   if (input.images.length > MAX_FRAMES) throw new CheckError(`за один запрос — до ${MAX_FRAMES} кадров`, 400);
@@ -270,8 +303,8 @@ export async function checkPersona(input: CheckInput): Promise<CheckOutput> {
     provider: input.provider,
     model,
     ...parsed,
-    input_tokens: raw.inp,
+    input_tokens: raw.inp + raw.cacheWrite + raw.cacheRead,
     output_tokens: raw.out,
-    cost_usd: costOf(model, raw.inp, raw.out),
+    cost_usd: costOf(model, raw),
   };
 }

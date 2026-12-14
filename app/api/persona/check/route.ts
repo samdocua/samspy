@@ -1,7 +1,8 @@
 // SamSpy — POST /api/persona/check: AI check of AI-character frames (persona QA)
 //
-//   body: { mode?: 'persona', provider: 'claude'|'gemini'|'openai', reference: dataURL (front),
-//           variant, accessory?, images: [{ id, image: dataURL, expected }] (up to 4) }
+//   body: { mode?: 'persona', provider: 'claude'|'gemini'|'openai', model?: string (e.g.
+//           claude-haiku-5-5, gemini-3.5-flash-lite; default per provider), reference: dataURL (front),
+//           variant, accessory?, images: [{ id, image: dataURL, expected }] (up to 8) }
 //   -> { model, provider, results: [{ id, status, issues: [{type, severity, message}] }], summary,
 //        input_tokens, output_tokens, cost_usd }
 //   A provider without a key → { skipped: true, provider, reason }.
@@ -11,11 +12,12 @@
 // Access: the app password (cookie), or «Authorization: Bearer <SAMSPY_API_TOKEN>» (middleware.ts)
 // so Claude from another chat can run checks. Images are never stored or logged: only the fact of
 // the check and its result go to table persona_checks (migration 035).
-// Vercel takes request bodies up to ~4.5 MB: send images downscaled (long side ≤ 1568 px, JPEG q85),
-// reference + up to 4 frames per request.
+// Vercel takes request bodies up to ~4.5 MB: send images downscaled (long side ≤ 1024 px, JPEG q85),
+// reference + up to 8 frames per request.
 //
 // Version history:
 //   v0.1.0 (2026-12-14) — initial.
+//   v0.2.0 (2026-12-14) — optional `model`; up to 8 frames per request.
 
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase';
@@ -50,6 +52,7 @@ export async function POST(req: Request) {
 
   const input: CheckInput = {
     provider,
+    model: typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : undefined,
     reference: String(body?.reference ?? ''),
     variant: String(body?.variant ?? ''),
     accessory: typeof body?.accessory === 'string' ? body.accessory : undefined,
