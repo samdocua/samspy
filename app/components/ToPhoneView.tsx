@@ -21,12 +21,34 @@
 //   v0.3.0 (2026-12-03) — «Текст на видео / фото» field, apart from the post caption.
 //   v0.4.0 (2026-12-03) — the chosen account goes with the upload: the server adds a random famous
 //                         place of its city (shown on the phone page and in Telegram, not here).
+//   v0.4.1 (2026-12-15) — pasting a spreadsheet cell (Google Sheets / Excel) into «Текст на видео» or
+//                         «Подпись»: the cell's CSV quoting is removed — the outer "…" and the doubled
+//                         "" inside become the original text.
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import { cleanMedia, mediaKind, type CleanResult, type MediaKind } from '@/lib/media/clean';
 import type { ShareListItem } from '@/lib/shares';
+
+/** A spreadsheet cell copied with line breaks or quotes comes as "…" with every " doubled — undo it. */
+function unquoteCell(t: string): string {
+  const s = t.replace(/\r\n?/g, '\n').trim();
+  if (s.length < 2 || !s.startsWith('"') || !s.endsWith('"')) return t;
+  const inner = s.slice(1, -1);
+  if (inner.replace(/""/g, '').includes('"')) return t; // a lone " inside: not a quoted cell
+  return inner.replace(/""/g, '"');
+}
+
+/** onPaste: put the unquoted text where iOS / the browser would paste. */
+function pasteUnquoted(e: React.ClipboardEvent<HTMLTextAreaElement>, set: (v: string) => void) {
+  const raw = e.clipboardData.getData('text');
+  const clean = unquoteCell(raw);
+  if (clean === raw) return;
+  e.preventDefault();
+  const el = e.currentTarget;
+  set(el.value.slice(0, el.selectionStart) + clean + el.value.slice(el.selectionEnd));
+}
 
 const MAX_FILES = 20;
 const CAPTION_MAX = 2200;
@@ -532,6 +554,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
           <textarea
             value={overlay}
             onChange={(e) => setOverlay(e.target.value)}
+            onPaste={(e) => pasteUnquoted(e, setOverlay)}
             rows={4}
             placeholder="Текст, который на телефоне скопируется отдельной кнопкой и вставится поверх ролика"
             className={`${inputCls} resize-y leading-snug`}
@@ -549,6 +572,7 @@ export default function ToPhoneView({ visible }: { visible: boolean }) {
           <textarea
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
+            onPaste={(e) => pasteUnquoted(e, setCaption)}
             rows={6}
             placeholder="Текст, который на телефоне скопируется одной кнопкой"
             className={`${inputCls} resize-y leading-snug`}
