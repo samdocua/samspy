@@ -1,6 +1,6 @@
 // SamSpy — POST /api/persona/check: AI check of AI-character frames (persona QA)
 //
-//   body: { mode?: 'persona', provider: 'claude'|'gemini'|'openai', reference: dataURL (front),
+//   body: { mode?: 'persona' | 'body', provider: 'claude'|'gemini'|'openai', reference: dataURL (front),
 //           variant, accessory?, images: [{ id, image: dataURL, expected }] (up to 4) }
 //   -> { model, provider, results: [{ id, status, issues: [{type, severity, message}] }], summary,
 //        input_tokens, output_tokens, cost_usd }
@@ -16,10 +16,12 @@
 //
 // Version history:
 //   v0.1.0 (2026-12-14) — initial.
+//   v0.2.0 (2026-12-14) — mode «body»: figure frames (chin to feet) against the outfit reference;
+//                         no head rule. Mode saved with the variant as «body:<variant>».
 
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase';
-import { CheckError, KEYS, MODELS, checkPersona, type CheckInput, type Provider } from '@/lib/persona/check';
+import { CheckError, KEYS, MODELS, checkPersona, type CheckInput, type Mode, type Provider } from '@/lib/persona/check';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,12 +45,16 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: 'Некорректный JSON (или тело больше 4,5 МБ).' }, { status: 400 });
   }
-  if (body?.mode && body.mode !== 'persona') return NextResponse.json({ error: 'mode должен быть persona' }, { status: 400 });
+  if (body?.mode && body.mode !== 'persona' && body.mode !== 'body') {
+    return NextResponse.json({ error: 'mode: persona | body' }, { status: 400 });
+  }
+  const mode: Mode = body?.mode === 'body' ? 'body' : 'persona';
   const provider = body?.provider as Provider;
   if (!PROVIDERS.includes(provider)) return NextResponse.json({ error: 'provider: claude | gemini | openai' }, { status: 400 });
   if (!KEYS[provider]) return NextResponse.json({ skipped: true, provider, reason: `ключ для ${provider} не задан` });
 
   const input: CheckInput = {
+    mode,
     provider,
     reference: String(body?.reference ?? ''),
     variant: String(body?.variant ?? ''),
@@ -65,7 +71,7 @@ export async function POST(req: Request) {
       .insert({
         provider: out.provider,
         model: out.model,
-        variant: input.variant || null,
+        variant: mode === 'body' ? `body:${input.variant || ''}` : input.variant || null,
         accessory: input.accessory || null,
         frames: input.images.map((f) => f.id),
         results: out.results,
