@@ -17,10 +17,12 @@
 //
 // Version history:
 //   v0.1.0 (2026-12-14) — initial.
+//   v0.1.1 (2026-12-14) — mandatory check 6 «framing»: the whole head in the frame (crown and hair not
+//                         cut by the edge, a strip of background above); any cut → fail, type framing.
 
 export type Provider = 'claude' | 'gemini' | 'openai';
 export type Status = 'ok' | 'warn' | 'fail';
-export const ISSUE_TYPES = ['identity', 'angle', 'consistency', 'accessory', 'artifact', 'other'] as const;
+export const ISSUE_TYPES = ['identity', 'angle', 'consistency', 'accessory', 'artifact', 'framing', 'other'] as const;
 
 export interface Issue {
   type: (typeof ISSUE_TYPES)[number];
@@ -99,10 +101,11 @@ For EACH image check:
 3. consistency — same hair (color, length, part), same clothing and jewelry as Image 1; nothing added or missing.
 4. accessory — ${accessory ? `the accessory «${accessory}» must be identical to Image 1: shape, thickness, color, details; correct perspective; temples over the ears; lenses clear, no milky glare hiding the eyes.` : '(no accessory in this variant — skip; but report glasses or other accessories that appear although Image 1 has none).'}
 5. artifact — extra/deformed hands or fingers, doubled hair strands, text, watermarks, stains on the plain light grey background, halos after upscaling.
+6. framing (MANDATORY, every image) — the whole head is inside the frame: the crown and the hair are not cut by the edge of the image, and a strip of background is visible above the head. Any cut of the head (crown, hair, chin) is ALWAYS severity "fail", type "framing".
 Severity: "fail" if an ordinary viewer would notice it or it breaks the reference (wrong direction, other person, eyes hidden); small things visible only zoomed in are "warn". Do not invent problems. Also report a sleepy / half-closed or unfocused look as "warn" (identity) when Image 1 has open, alert eyes.
 Write every message in Russian, at most 20 words, saying where exactly in the image.
 Answer with ONLY this JSON, one entry per checked image (not for Image 1), in the same order:
-{"results":[{"id":"<id>","status":"ok|warn|fail","issues":[{"type":"identity|angle|consistency|accessory|artifact|other","severity":"warn|fail","message":"..."}]}],"summary":"1–2 sentences in Russian about the whole set"}`;
+{"results":[{"id":"<id>","status":"ok|warn|fail","issues":[{"type":"identity|angle|consistency|accessory|artifact|framing|other","severity":"warn|fail","message":"..."}]}],"summary":"1–2 sentences in Russian about the whole set"}`;
 
 type Part = { kind: 'text'; text: string } | { kind: 'image'; mime: string; data: string; url: string };
 
