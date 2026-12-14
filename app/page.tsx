@@ -16,6 +16,7 @@
 //   v0.10.0 (2026-11-29) — «Файлообмен» tab: photos / videos / cover / caption → QR for the iPhone.
 //   v0.11.0 (2026-12-04) — «Анализ» for TikTok too (same tab, platform prop).
 //   v0.11.1 (2026-12-04) — the «Анализ» block was still hidden on the TikTok pill.
+//   v0.12.0 (2026-12-14) — «Персонаж» tab: AI check of AI-character frames (persona QA).
 'use client';
 
 import { useState } from 'react';
@@ -29,6 +30,7 @@ import MultiplyView from './components/MultiplyView';
 import AnalysisView from './components/AnalysisView';
 import PlanView from './components/PlanView';
 import FileExchangeView from './components/FileExchangeView';
+import PersonaView from './components/PersonaView';
 import type { SlidesImport } from '@/lib/carousels/toSlides';
 
 async function logout() {
@@ -36,10 +38,10 @@ async function logout() {
   window.location.href = '/login';
 }
 
-type Tab = 'competitors' | 'search' | 'top' | 'carousels' | 'analysis' | 'plan' | 'slides' | 'multiply' | 'files';
+type Tab = 'competitors' | 'search' | 'top' | 'carousels' | 'analysis' | 'plan' | 'slides' | 'multiply' | 'persona' | 'files';
 
 // tabs not tied to Instagram / TikTok — the platform pills hide on them
-const PLATFORMLESS: Tab[] = ['slides', 'multiply', 'files'];
+const PLATFORMLESS: Tab[] = ['slides', 'multiply', 'persona', 'files'];
 
 // platforms: tab shown only for these platforms (omit = all platforms)
 const TABS: { id: Tab; label: string; platforms?: Platform[] }[] = [
@@ -51,6 +53,7 @@ const TABS: { id: Tab; label: string; platforms?: Platform[] }[] = [
   { id: 'plan', label: 'План', platforms: ['instagram'] },
   { id: 'slides', label: 'Слайды' },
   { id: 'multiply', label: 'Размножение' },
+  { id: 'persona', label: 'Персонаж' },
   { id: 'files', label: 'Файлообмен' },
 ];
 
@@ -161,6 +164,10 @@ export default function Home() {
       {/* multiply stays mounted too — copies survive tab switches */}
       <div className={tab === 'multiply' ? '' : 'hidden'}>
         <MultiplyView visible={tab === 'multiply'} />
+      </div>
+      {/* persona check stays mounted — frames and results survive tab switches */}
+      <div className={tab === 'persona' ? '' : 'hidden'}>
+        <PersonaView />
       </div>
       {/* file exchange stays mounted — picked files survive tab switches */}
       <div className={tab === 'files' ? '' : 'hidden'}>
