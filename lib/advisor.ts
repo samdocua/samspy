@@ -4,8 +4,9 @@
 //   askAdvisor(input)  one provider → { provider, model, answer, cost_usd, usage }
 //
 // Models (strong by default, not mini / flash; the request's `model` or env overrides):
-//   claude  ANTHROPIC_API_KEY, ADVISOR_CLAUDE_MODEL (default claude-opus-5-5), extended thinking on
-//   gemini  GEMINI_API_KEY (paid tier only), ADVISOR_GEMINI_MODEL (default gemini-4-argon), thinking on
+//   claude  ANTHROPIC_API_KEY, ADVISOR_CLAUDE_MODEL (default claude-opus-5-5), thinking on (adaptive,
+//           else a fixed budget, else none — whichever the model accepts)
+//   gemini  GEMINI_API_KEY (paid tier only), ADVISOR_GEMINI_MODEL (default gemini-4-carbon), thinking on
 //   openai  OPENAI_API_KEY, ADVISOR_OPENAI_MODEL (default gpt-6.2-astra), reasoning on
 // `max_tokens` (≤ 4000) caps the answer itself; thinking / reasoning gets its own room on top
 // (Claude: budget 8000; Gemini / GPT: +12000 to the output limit), billed as output.
@@ -17,13 +18,16 @@
 //
 // Version history:
 //   v0.1.0 (2026-12-16) — initial.
+//   v0.1.1 (2026-12-16) — Gemini default gemini-4-carbon (gemini-4-argon: HTTP 404, closed to new
+//                         users); Claude thinking tried as «adaptive» first, then a fixed budget, then
+//                         off — so a model that rejects one form still thinks with the other.
 
 export type AdvisorProvider = 'claude' | 'gemini' | 'openai';
 export const ADVISOR_PROVIDERS: AdvisorProvider[] = ['claude', 'gemini', 'openai'];
 
 export const ADVISOR_MODELS: Record<AdvisorProvider, string> = {
   claude: process.env.ADVISOR_CLAUDE_MODEL || 'claude-opus-5-5',
-  gemini: process.env.ADVISOR_GEMINI_MODEL || 'gemini-4-argon',
+  gemini: process.env.ADVISOR_GEMINI_MODEL || 'gemini-4-carbon',
   openai: process.env.ADVISOR_OPENAI_MODEL || 'gpt-6.2-astra',
 };
 
@@ -92,7 +96,7 @@ const PRICES: [RegExp, number, number, number][] = [
   [/gemini-3\.[1-8]-flash-lite/, 0.3, 0.03, 1.5],
   [/gemini-3\.[5-8]-flash/, 1.5, 0.15, 7.5],
   [/gemini-3\.1-pro/, 2, 0.2, 12],
-  [/gemini-4-argon/, 4, 0.2, 20], // standard price since 1 Dec 2026 (intro was $2 / $10)
+  [/gemini-4-(argon|carbon)/, 4, 0.2, 20], // standard price since 1 Dec 2026 (intro was $2 / $10)
   [/gpt-5\.4-nano/, 0.2, 0.02, 1.25],
   [/gpt-5\.4-mini/, 0.75, 0.075, 4.5],
   [/gpt-5\.4(-\d{4}-\d{2}-\d{2})?$/, 2.5, 0.25, 15],
@@ -137,14 +141,17 @@ interface Raw {
 }
 
 async function askClaude(input: AdvisorInput, parts: Part[], model: string, key: string, maxTokens: number): Promise<Raw> {
-  const send = async (thinking: boolean) =>
+  type Thinking = 'adaptive' | 'budget' | 'off';
+  const thinkingParam = (t: Thinking) =>
+    t === 'adaptive' ? { thinking: { type: 'adaptive' } } : t === 'budget' ? { thinking: { type: 'enabled', budget_tokens: CLAUDE_THINKING } } : {};
+  const send = async (thinking: Thinking) =>
     fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({
         model,
-        max_tokens: maxTokens + (thinking ? CLAUDE_THINKING : 0),
-        ...(thinking ? { thinking: { type: 'enabled', budget_tokens: CLAUDE_THINKING } } : {}),
+        max_tokens: maxTokens + (thinking === 'off' ? 0 : CLAUDE_THINKING),
+        ...thinkingParam(thinking),
         ...(input.system?.trim() ? { system: input.system.trim() } : {}),
         messages: [
           {
@@ -158,12 +165,15 @@ async function askClaude(input: AdvisorInput, parts: Part[], model: string, key:
       cache: 'no-store',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-  let res = await send(true);
-  if (res.status === 400) {
-    const t = await res.text();
-    if (/thinking/i.test(t)) res = await send(false); // model without extended thinking
-    else throw new AdvisorError(`Claude HTTP 400: ${t.slice(0, 200)}`, 400);
+  let res: Response | null = null;
+  for (const t of ['adaptive', 'budget', 'off'] as Thinking[]) {
+    res = await send(t);
+    if (res.status !== 400) break;
+    const body = await res.text();
+    // the model refuses this form of thinking → try the next one
+    if (!/thinking|budget|adaptive/i.test(body) || t === 'off') throw new AdvisorError(`Claude HTTP 400: ${body.slice(0, 200)}`, 400);
   }
+  res = res!;
   if (!res.ok) throw new AdvisorError(`Claude HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`, res.status === 429 ? 429 : 502);
   const j = (await res.json()) as {
     content?: { type: string; text?: string }[];
