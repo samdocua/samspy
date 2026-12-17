@@ -17,9 +17,11 @@
 //                         a separate cover image, kind 'slides' | 'files', listShares().
 //   v0.4.0 (2026-12-03) — overlay: «Текст на видео / фото», apart from the caption.
 //   v0.5.0 (2026-12-03) — account → a random famous place of its city (location) for «Add location».
+//   v0.6.0 (2026-12-17) — getShare falls back to a post of «План» (lib/posts.ts): same phone page.
 
 import { randomBytes } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { getPostShare } from '@/lib/posts';
 import { pickPlace, type PickedPlace } from '@/lib/locations';
 
 const BUCKET = 'shares';
@@ -65,6 +67,8 @@ export interface SharePublic {
   items: ShareItem[];
   cover: ShareItem | null;
   expires_at: string;
+  /** a post of «План» (lib/posts.ts): no expiry, no «Удалить» on the phone */
+  plan?: { account: string };
 }
 
 export interface ShareListItem {
@@ -165,7 +169,7 @@ function item(sb: SupabaseClient, path: string): ShareItem {
 export async function getShare(sb: SupabaseClient, token: string): Promise<SharePublic | null> {
   if (!/^[\w-]{16,64}$/.test(token)) return null;
   const { data } = await sb.from('slide_shares').select('*').eq('token', token).maybeSingle<ShareRow>();
-  if (!data) return null;
+  if (!data) return getPostShare(sb, token); // a post of «План»
   if (new Date(data.expires_at).getTime() < Date.now()) {
     await removeFiles(sb, [data]);
     await sb.from('slide_shares').delete().eq('id', data.id);

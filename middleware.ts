@@ -11,7 +11,7 @@
 //   /s/*, /api/s/*   — slides sent «На телефон»: the unguessable token in the link is the key
 //   /i/*, /api/i/*   — «С iPhone на комп» phone page: the token from the QR is the key
 //   /api/telegram/webhook — the bot's updates, checked by Telegram's secret header
-//   /api/persona/check, /api/advisor — also with «Authorization: Bearer <SAMSPY_API_TOKEN>» (no cookie), so Claude
+//   /api/persona/check, /api/advisor, /api/posts(/…) — also with «Authorization: Bearer <SAMSPY_API_TOKEN>» (no cookie), so Claude
 //                    from another chat can run persona checks; no other path accepts the token
 //
 // Version history:
@@ -22,12 +22,13 @@
 //   v0.4.0 (2026-12-02) — /api/telegram/webhook is public (own secret).
 //   v0.5.0 (2026-12-14) — Bearer SAMSPY_API_TOKEN for /api/persona/check only.
 //   v0.6.0 (2026-12-16) — …and for /api/advisor («совет моделей»).
+//   v0.7.0 (2026-12-17) — …and for /api/posts and /api/posts/:id («План»).
 
 import { NextResponse, type NextRequest } from 'next/server';
 import { AUTH_COOKIE, expectedAuthToken, safeEqual } from '@/lib/auth';
 
 // paths that also accept «Authorization: Bearer <SAMSPY_API_TOKEN>»
-const TOKEN_PATHS = ['/api/persona/check', '/api/advisor'];
+const TOKEN_PATHS = ['/api/persona/check', '/api/advisor', '/api/posts'];
 
 const PUBLIC_PATHS = ['/login', '/api/auth', '/api/cron', '/s', '/api/s', '/i', '/api/i', '/api/telegram/webhook'];
 
@@ -41,7 +42,7 @@ export async function middleware(req: NextRequest) {
 
   const apiToken = process.env.SAMSPY_API_TOKEN;
   const bearer = req.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  if (apiToken && bearer && TOKEN_PATHS.includes(pathname) && safeEqual(bearer, apiToken)) {
+  if (apiToken && bearer && TOKEN_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/')) && safeEqual(bearer, apiToken)) {
     return NextResponse.next();
   }
 

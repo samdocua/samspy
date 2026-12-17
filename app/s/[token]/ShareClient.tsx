@@ -15,6 +15,8 @@
 //   v0.4.0 (2026-12-03) — «Текст на видео / фото» with its own «Скопировать», above the caption.
 //   v0.5.0 (2026-12-03) — «Локация» (place + address of the account's city) with copy buttons.
 //   v0.5.1 (2026-12-04) — location hint: type the name, pick the row with this address under it.
+//   v0.6.0 (2026-12-17) — a post of «План» (share.plan): no «удалятся через N дн.» and no «Удалить»
+//                         (the post goes away with «✓ Опубликовано» on the computer).
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -160,7 +162,8 @@ export default function ShareClient({ share }: { share: SharePublic }) {
     <main className="mx-auto max-w-md px-4 pb-16 pt-6">
       <h1 className="text-lg font-semibold">{share.title || (isFiles ? 'Файлы' : 'Слайды')}</h1>
       <p className="mt-1 text-xs text-muted">
-        {what} · удалятся сами через {left} дн. · фото можно сохранить и по отдельности: зажми пальцем → «Сохранить в Фото»
+        {what}
+        {share.plan ? ` · пост ${share.plan.account.toUpperCase()}` : ` · удалятся сами через ${left} дн.`} · фото можно сохранить и по отдельности: зажми пальцем → «Сохранить в Фото»
       </p>
 
       <div className="sticky top-0 z-10 -mx-4 mt-4 flex gap-2 bg-[#f7f7f8]/95 px-4 py-3 backdrop-blur">
@@ -171,13 +174,15 @@ export default function ShareClient({ share }: { share: SharePublic }) {
         >
           {allLabel}
         </button>
-        <button
-          onClick={() => void remove()}
-          disabled={busy}
-          className="h-12 rounded-xl border border-edge bg-white px-4 text-sm font-medium text-red-600 disabled:opacity-50"
-        >
-          Удалить
-        </button>
+        {!share.plan && (
+          <button
+            onClick={() => void remove()}
+            disabled={busy}
+            className="h-12 rounded-xl border border-edge bg-white px-4 text-sm font-medium text-red-600 disabled:opacity-50"
+          >
+            Удалить
+          </button>
+        )}
       </div>
       {note && <p className="mt-1 text-xs text-muted">{note}</p>}
 

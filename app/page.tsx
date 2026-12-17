@@ -17,6 +17,8 @@
 //   v0.11.0 (2026-12-04) — «Анализ» for TikTok too (same tab, platform prop).
 //   v0.11.1 (2026-12-04) — the «Анализ» block was still hidden on the TikTok pill.
 //   v0.12.0 (2026-12-14) — «Персонаж» tab: AI check of AI-character frames (persona QA).
+//   v0.13.0 (2026-12-17) — «План» = posts for the accounts AI0101 … AI0202 (PostsPlanView), on both
+//                          platform pills; the carousel content plan (PlanView) is no longer shown.
 'use client';
 
 import { useState } from 'react';
@@ -28,7 +30,7 @@ import SlidesView from './components/SlidesView';
 import CarouselsView from './components/CarouselsView';
 import MultiplyView from './components/MultiplyView';
 import AnalysisView from './components/AnalysisView';
-import PlanView from './components/PlanView';
+import PostsPlanView from './components/PostsPlanView';
 import FileExchangeView from './components/FileExchangeView';
 import PersonaView from './components/PersonaView';
 import type { SlidesImport } from '@/lib/carousels/toSlides';
@@ -41,7 +43,7 @@ async function logout() {
 type Tab = 'competitors' | 'search' | 'top' | 'carousels' | 'analysis' | 'plan' | 'slides' | 'multiply' | 'persona' | 'files';
 
 // tabs not tied to Instagram / TikTok — the platform pills hide on them
-const PLATFORMLESS: Tab[] = ['slides', 'multiply', 'persona', 'files'];
+const PLATFORMLESS: Tab[] = ['plan', 'slides', 'multiply', 'persona', 'files'];
 
 // platforms: tab shown only for these platforms (omit = all platforms)
 const TABS: { id: Tab; label: string; platforms?: Platform[] }[] = [
@@ -50,7 +52,7 @@ const TABS: { id: Tab; label: string; platforms?: Platform[] }[] = [
   { id: 'top', label: 'Топ' },
   { id: 'carousels', label: 'Карусели', platforms: ['instagram'] },
   { id: 'analysis', label: 'Анализ' },
-  { id: 'plan', label: 'План', platforms: ['instagram'] },
+  { id: 'plan', label: 'План' },
   { id: 'slides', label: 'Слайды' },
   { id: 'multiply', label: 'Размножение' },
   { id: 'persona', label: 'Персонаж' },
@@ -148,14 +150,9 @@ export default function Home() {
       <div className={tab === 'analysis' ? '' : 'hidden'}>
         <AnalysisView platform={platform} />
       </div>
-      {/* plan stays mounted too (keeps writing a plan while generating) */}
-      <div className={tab === 'plan' && platform === 'instagram' ? '' : 'hidden'}>
-        <PlanView
-          onSendToSlides={(imp) => {
-            setSlidesImport(imp);
-            setTab('slides');
-          }}
-        />
+      {/* plan: posts for the accounts, refreshed while visible */}
+      <div className={tab === 'plan' ? '' : 'hidden'}>
+        <PostsPlanView visible={tab === 'plan'} />
       </div>
       {/* slides stays mounted so generated images survive tab switches */}
       <div className={tab === 'slides' ? '' : 'hidden'}>
