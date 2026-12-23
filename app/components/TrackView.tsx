@@ -16,6 +16,8 @@
 //   v0.2.2 (2026-12-23) — right of the text: likes / views % and engagement % (likes + comments +
 //                         shares + saves) / views, with hover tips; a copy button (two squares) copies
 //                         the text on screen.
+//   v0.3.0 (2026-12-23) — period (7 / 14 / 30 days / all, by the publication date) and sorting
+//                         (× ratio, date, engagement) for both lists.
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -119,6 +121,8 @@ export default function TrackView() {
   const [group, setGroup] = useState<Group | null>(null);
   const [filter, setFilter] = useState<'all' | 'viral'>('viral');
   const [onlyAcc, setOnlyAcc] = useState<string | null>(null);
+  const [period, setPeriod] = useState<0 | 7 | 14 | 30>(0);
+  const [sortBy, setSortBy] = useState<'ratio' | 'date' | 'eng'>('ratio');
   const [adding, setAdding] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -175,18 +179,36 @@ export default function TrackView() {
   }, [reels]);
 
   const shown = useMemo(() => {
-    const list = reels.filter((r) => !onlyAcc || r.username === onlyAcc);
-    if (filter === 'all') return list.filter((r) => !r.dup_of);
-    // one card per text: the reel with the best ratio
+    const from = period ? Date.now() - period * 86_400_000 : 0;
+    const list = reels.filter(
+      (r) => (!onlyAcc || r.username === onlyAcc) && (!from || (r.posted_at != null && Date.parse(r.posted_at) >= from))
+    );
+    // one card per text
     const best = new Map<string, Reel>();
     for (const r of list) {
-      if ((r.ratio ?? 0) < (group?.min_ratio ?? 3) || !r.posted_at || Date.now() - new Date(r.posted_at).getTime() < YOUNG_MS) continue;
+      if (filter === 'viral') {
+        if ((r.ratio ?? 0) < (group?.min_ratio ?? 3) || !r.posted_at || Date.now() - new Date(r.posted_at).getTime() < YOUNG_MS) continue;
+      }
       const k = r.screen_norm || r.id;
       const cur = best.get(k);
-      if (!cur || (r.ratio ?? 0) > (cur.ratio ?? 0)) best.set(k, r);
+      const better =
+        filter === 'viral'
+          ? !cur || (r.ratio ?? 0) > (cur.ratio ?? 0)
+          : !cur || (cur.dup_of != null && r.dup_of == null); // «все»: the first reel of the text when it is in the period
+      if (better) best.set(k, r);
     }
-    return Array.from(best.values()).sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0));
-  }, [reels, filter, onlyAcc, group]);
+    const engOf = (r: Reel) => {
+      const v = r.views ?? 0;
+      if (!v) return -1;
+      return [r.likes, r.comments, r.shares, r.saves].reduce<number>((a, b) => a + (b ?? 0), 0) / v;
+    };
+    const key: Record<typeof sortBy, (r: Reel) => number> = {
+      ratio: (r) => r.ratio ?? -1,
+      date: (r) => (r.posted_at ? Date.parse(r.posted_at) : 0),
+      eng: engOf,
+    };
+    return Array.from(best.values()).sort((a, b) => key[sortBy](b) - key[sortBy](a));
+  }, [reels, filter, onlyAcc, group, period, sortBy]);
 
   return (
     <div className="space-y-4">
@@ -285,6 +307,30 @@ export default function TrackView() {
             <span className="ml-auto text-sm text-muted">{shown.length} текстов</span>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-muted">Опубликованы:</span>
+            {([
+              [7, '7 дней'],
+              [14, '14 дней'],
+              [30, '30 дней'],
+              [0, 'всё время'],
+            ] as const).map(([d, label]) => (
+              <button key={d} className={`${btn} !py-1 ${period === d ? '!border-accent !bg-accent text-white' : ''}`} onClick={() => setPeriod(d)}>
+                {label}
+              </button>
+            ))}
+            <span className="ml-3 text-muted">Сортировка:</span>
+            {([
+              ['ratio', 'во сколько раз выбивается', 'По множителю: просмотры ÷ медиана аккаунта за последнюю неделю'],
+              ['date', 'новые сверху', 'По дате публикации'],
+              ['eng', 'вовлечённость', '(лайки + комменты + отправки + сохранения) ÷ просмотры'],
+            ] as const).map(([k, label, tip]) => (
+              <button key={k} title={tip} className={`${btn} !py-1 ${sortBy === k ? '!border-accent !bg-accent text-white' : ''}`} onClick={() => setSortBy(k)}>
+                {label}
+              </button>
+            ))}
+          </div>
+
           <div className="grid gap-3 lg:grid-cols-2">
             {shown.map((r) => {
               const u = r.screen_norm ? uses.get(r.screen_norm) : undefined;
@@ -306,7 +352,7 @@ export default function TrackView() {
                             const med = accounts.find((a) => a.username === r.username)?.median_views;
                             return (
                               `Во сколько раз ролик набрал больше просмотров, чем обычно у @${r.username}.\n` +
-                              `Обычно (медиана за ${group.window_days ?? 21} дн.) — ${med != null ? med.toLocaleString('ru-RU') : '?'} просмотров = 1×.\n` +
+                              `Обычно (медиана роликов за последнюю неделю, без 2 самых свежих дней) — ${med != null ? med.toLocaleString('ru-RU') : '?'} просмотров = 1×.\n` +
                               `Этот ролик: ${(r.views ?? 0).toLocaleString('ru-RU')} → ${r.ratio}×. «Выбиваются» — от ${group.min_ratio ?? 3}×.`
                             );
                           })()}
