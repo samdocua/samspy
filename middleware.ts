@@ -23,12 +23,13 @@
 //   v0.5.0 (2026-12-14) — Bearer SAMSPY_API_TOKEN for /api/persona/check only.
 //   v0.6.0 (2026-12-16) — …and for /api/advisor («совет моделей»).
 //   v0.7.0 (2026-12-17) — …and for /api/posts and /api/posts/:id («План»).
+//   v0.8.0 (2026-12-23) — …and for /api/video/analyze («Разбор видео»).
 
 import { NextResponse, type NextRequest } from 'next/server';
 import { AUTH_COOKIE, expectedAuthToken, safeEqual } from '@/lib/auth';
 
 // paths that also accept «Authorization: Bearer <SAMSPY_API_TOKEN>»
-const TOKEN_PATHS = ['/api/persona/check', '/api/advisor', '/api/posts'];
+const TOKEN_PATHS = ['/api/persona/check', '/api/advisor', '/api/posts', '/api/video/analyze'];
 
 const PUBLIC_PATHS = ['/login', '/api/auth', '/api/cron', '/s', '/api/s', '/i', '/api/i', '/api/telegram/webhook'];
 
