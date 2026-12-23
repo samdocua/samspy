@@ -8,8 +8,9 @@
 //                       reels 2–9 days old) and every reel's ratio = views / median.
 //   kind 'trackscreen'  stepTrackScreen() — text on screen of new reels: the whole video by Gemini
 //                       (lib/analysis/screen.ts), cover by Claude if the video fails. The text is
-//                       normalised (case, spaces, punctuation ignored); a reel whose text an earlier
-//                       reel of the group already has gets dup_of → the text is kept once.
+//                       normalised (case, spaces, punctuation ignored → text_norm); a text ≥ 80 % like
+//                       one the group has joins its variants (screen_norm = their key); a reel whose
+//                       key an earlier reel of the group already has gets dup_of → kept once.
 // The group's Google Doc is filled outside SamSpy (a scheduled task of Claude reads the rows where
 // doc_written_at is null and marks them).
 //
@@ -24,6 +25,9 @@
 //                         whole window. Ratios are still set for every reel of the window.
 //   v0.2.2 (2026-12-23) — translations are cleaned of HTML entities (&nbsp;, a stray «bsp;», &amp; …)
 //                         and spaces at line starts.
+//   v0.3.0 (2026-12-23) — near-repeats: a new text that is ≥ SIMILAR (80 %) like a text of the group
+//                         (letter trigrams, Dice) joins that text — screen_norm becomes the key of its
+//                         group of variants, text_norm keeps the reel's own normalised text.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { scReelsPage, ScNotFound, type IgPost } from '@/lib/scrape/sc';
@@ -54,6 +58,47 @@ export function normText(t: string | null): string {
     .replace(/[’'`]/g, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
+}
+
+/** Near-repeats: share of common letter trigrams (Dice) at which two texts count as one. */
+export const SIMILAR = 0.8;
+
+function trigrams(s: string): Set<string> {
+  const t = ` ${s} `;
+  const out = new Set<string>();
+  for (let i = 0; i + 3 <= t.length; i++) out.add(t.slice(i, i + 3));
+  return out;
+}
+
+export function similarity(a: string, b: string): number {
+  if (a === b) return 1;
+  const x = trigrams(a);
+  const y = trigrams(b);
+  let common = 0;
+  for (const g of x) if (y.has(g)) common++;
+  return (2 * common) / (x.size + y.size || 1);
+}
+
+/** The key (screen_norm) of the group of variants this text belongs to, or the text itself. */
+async function variantKey(sb: SupabaseClient, groupId: string, selfId: string, norm: string): Promise<string> {
+  const { data } = await sb
+    .from('track_reels')
+    .select('screen_norm,text_norm')
+    .eq('group_id', groupId)
+    .neq('id', selfId)
+    .not('text_norm', 'is', null)
+    .neq('text_norm', '')
+    .limit(5000)
+    .returns<{ screen_norm: string | null; text_norm: string }[]>();
+  let best: { key: string; sim: number } | null = null;
+  const seen = new Set<string>();
+  for (const r of data ?? []) {
+    if (!r.screen_norm || seen.has(r.text_norm)) continue;
+    seen.add(r.text_norm);
+    const sim = similarity(norm, r.text_norm);
+    if (sim >= SIMILAR && (!best || sim > best.sim)) best = { key: r.screen_norm, sim };
+  }
+  return best?.key ?? norm;
 }
 
 const median = (xs: number[]) => {
@@ -160,13 +205,15 @@ export async function stepTrackScreen(sb: SupabaseClient): Promise<boolean> {
         const r = list[next++];
         try {
           const text = (await screenText(r.video_url, r.display_url, { ignorePhoneCta: true })).trim();
-          const norm = normText(text);
+          const own = normText(text);
           const { data: me } = await sb
             .from('track_reels')
-            .update({ screen_text: text || '(без текста)', screen_norm: norm, screen_wanted: false, screen_error: null })
+            .update({ screen_text: text || '(без текста)', screen_norm: own, text_norm: own, screen_wanted: false, screen_error: null })
             .eq('id', r.id)
             .select('id,group_id,posted_at')
             .single<{ id: string; group_id: string; posted_at: string | null }>();
+          const norm = me && own ? await variantKey(sb, me.group_id, me.id, own) : own;
+          if (me && norm !== own) await sb.from('track_reels').update({ screen_norm: norm }).eq('id', me.id);
           if (me && norm) {
             // the earliest reel of the group with the same text keeps it; the others point to it
             const { data: first } = await sb
