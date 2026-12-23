@@ -12,6 +12,7 @@
 //   v0.2.0 (2026-12-23) — tiles, two per row; the Russian translation pops up on hover over the text;
 //                         one card per text in both filters (the same text in several reels: the best
 //                         ratio is shown, with «N роликов · M аккаунтов»).
+//   v0.2.1 (2026-12-23) — hover tips on views, the × ratio and «N роликов · M акк.» explaining them.
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -246,12 +247,31 @@ export default function TrackView() {
                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                       <span className="font-medium text-gray-800">@{r.username}</span>
                       <span>{day(r.posted_at)}</span>
-                      <span>👁 {fmt(r.views)}</span>
+                      <span className="cursor-help" title={`Просмотры ролика: ${(r.views ?? 0).toLocaleString('ru-RU')}`}>👁 {fmt(r.views)}</span>
                       {r.ratio != null && (
-                        <span className={`rounded px-1.5 font-semibold ${r.ratio >= (group.min_ratio ?? 3) ? 'bg-green-100 text-green-800' : 'bg-gray-100'}`}>{r.ratio}×</span>
+                        <span
+                          className={`cursor-help rounded px-1.5 font-semibold ${r.ratio >= (group.min_ratio ?? 3) ? 'bg-green-100 text-green-800' : 'bg-gray-100'}`}
+                          title={(() => {
+                            const med = accounts.find((a) => a.username === r.username)?.median_views;
+                            return (
+                              `Во сколько раз ролик набрал больше просмотров, чем обычно у @${r.username}.\n` +
+                              `Обычно (медиана за ${group.window_days ?? 21} дн.) — ${med != null ? med.toLocaleString('ru-RU') : '?'} просмотров = 1×.\n` +
+                              `Этот ролик: ${(r.views ?? 0).toLocaleString('ru-RU')} → ${r.ratio}×. «Выбиваются» — от ${group.min_ratio ?? 3}×.`
+                            );
+                          })()}
+                        >
+                          {r.ratio}×
+                        </span>
                       )}
                       {u && u.n > 1 && (
-                        <span className="rounded bg-amber-50 px-1.5 text-amber-800" title={Array.from(u.accounts).map((a) => '@' + a).join(', ')}>
+                        <span
+                          className="cursor-help rounded bg-amber-50 px-1.5 text-amber-800"
+                          title={
+                            `Этот же текст есть в ${u.n} роликах у ${u.accounts.size} аккаунтов: ` +
+                            Array.from(u.accounts).map((a) => '@' + a).join(', ') +
+                            `.\nПоказан ролик с лучшим множителем.`
+                          }
+                        >
                           {u.n} роликов · {u.accounts.size} акк.
                         </span>
                       )}

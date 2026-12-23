@@ -11,6 +11,7 @@
 // Version history:
 //   v0.1.0 (2026-12-23) — initial.
 //   v0.1.1 (2026-12-23) — reels carry screen_ru (Russian translation).
+//   v0.1.2 (2026-12-23) — reels carry shares / saves / reposts (Apify, lib/trackMeta.ts).
 
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase';
@@ -33,7 +34,7 @@ export async function GET(req: Request) {
       sb.from('track_accounts').select('id,username,status,error,reels,median_views,next_run_at,last_run_at,locked_until').eq('group_id', g.id).order('username'),
       sb
         .from('track_reels')
-        .select('id,username,shortcode,url,posted_at,views,likes,comments,display_url,screen_text,screen_norm,screen_ru,screen_wanted,screen_error,dup_of,ratio,doc_written_at')
+        .select('id,username,shortcode,url,posted_at,views,likes,comments,display_url,screen_text,screen_norm,screen_ru,screen_wanted,screen_error,dup_of,ratio,doc_written_at,shares,saves,reposts')
         .eq('group_id', g.id)
         .gte('posted_at', since)
         .order('posted_at', { ascending: false })

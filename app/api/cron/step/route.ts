@@ -1,4 +1,4 @@
-// SamSpy — POST /api/cron/step?kind=analysis|carousels|plan|screen|music|track|trackscreen|trackru&id=…
+// SamSpy — POST /api/cron/step?kind=analysis|carousels|plan|screen|music|track|trackscreen|trackru|trackmeta&id=…
 // Background worker entry: Supabase (pg_cron → public.samspy_tick() → pg_net) calls it every
 // 20 s for each unfinished job, so jobs finish without an open tab. One call = one ~40 s step of
 // that job (same functions the tabs call). Auth: x-worker-secret header (see lib/worker.ts);
@@ -12,6 +12,7 @@
 //   v0.4.0 (2026-12-23) — kinds 'track' (reels of a tracked account) and 'trackscreen' (their text
 //                         on screen) — lib/track.ts.
 //   v0.4.1 (2026-12-23) — kind 'trackru': Russian translation of those texts.
+//   v0.4.2 (2026-12-23) — kind 'trackmeta': shares / saves / reposts by Apify (lib/trackMeta.ts).
 
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase';
@@ -22,6 +23,7 @@ import { stepPlan } from '@/lib/plan/pipeline';
 import { stepScreen } from '@/lib/analysis/screen';
 import { stepMusic } from '@/lib/analysis/music';
 import { stepTrack, stepTrackRu, stepTrackScreen } from '@/lib/track';
+import { stepTrackMeta } from '@/lib/trackMeta';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300; // AI steps of «Анализ» / «План» can be slow
@@ -35,6 +37,7 @@ const STEPS = {
   track: stepTrack,
   trackscreen: (sb: ReturnType<typeof createServiceClient>) => stepTrackScreen(sb),
   trackru: (sb: ReturnType<typeof createServiceClient>) => stepTrackRu(sb),
+  trackmeta: stepTrackMeta,
 } as const;
 
 export async function POST(req: Request) {
