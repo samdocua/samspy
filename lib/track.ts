@@ -4,8 +4,8 @@
 //   kind 'track'        stepTrack(account) — when the account is due (next_run_at, every
 //                       interval_hours = 48 h): reels of the last window_days (21) from its reels tab
 //                       (ScrapeCreators /v1/instagram/user/reels, ~1 credit per page); new reels are
-//                       added, the known ones get fresh views; then the account's median views (1×)
-//                       and every reel's ratio = views / median.
+//                       added, the known ones get fresh views; then the account's median views (1×,
+//                       reels 2–9 days old) and every reel's ratio = views / median.
 //   kind 'trackscreen'  stepTrackScreen() — text on screen of new reels: the whole video by Gemini
 //                       (lib/analysis/screen.ts), cover by Claude if the video fails. The text is
 //                       normalised (case, spaces, punctuation ignored); a reel whose text an earlier
@@ -19,6 +19,9 @@
 //                         ignored when the text is read; repeats are found by the reel's own text.
 //   v0.2.0 (2026-12-23) — kind 'trackru': stepTrackRu() translates the texts into Russian (Gemini,
 //                         up to 25 texts per call, line breaks kept) → screen_ru, shown on hover.
+//   v0.2.1 (2026-12-23) — the median (1×) is taken over reels 2–9 days old (the last week, without the
+//                         freshest that are still growing); fewer than MEDIAN_MIN_REELS there → over the
+//                         whole window. Ratios are still set for every reel of the window.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { scReelsPage, ScNotFound, type IgPost } from '@/lib/scrape/sc';
@@ -27,6 +30,9 @@ import { screenText } from '@/lib/analysis/screen';
 const MAX_PAGES = 8;
 const LOCK_MS = 5 * 60_000;
 const RETRY_MS = 60 * 60_000;
+const MEDIAN_DAYS = Math.max(3, Number(process.env.TRACK_MEDIAN_DAYS) || 7);
+const MEDIAN_SKIP_DAYS = 2; // reels younger than this are still growing
+const MEDIAN_MIN_REELS = 5;
 const SCREEN_PER_CALL = 10;
 const SCREEN_CONCURRENCY = 5;
 
@@ -102,11 +108,18 @@ export async function stepTrack(sb: SupabaseClient, accountId: string): Promise<
     // ratios over the window
     const { data: inWin } = await sb
       .from('track_reels')
-      .select('id,views')
+      .select('id,views,posted_at')
       .eq('account_id', acc.id)
       .gte('posted_at', new Date(since).toISOString())
-      .returns<{ id: string; views: number | null }[]>();
-    const med = median((inWin ?? []).map((r) => r.views).filter((v): v is number => typeof v === 'number' && v >= 0));
+      .returns<{ id: string; views: number | null; posted_at: string | null }[]>();
+    const views = (list: { views: number | null }[]) =>
+      list.map((r) => r.views).filter((v): v is number => typeof v === 'number' && v >= 0);
+    const now = Date.now();
+    const lastWeek = (inWin ?? []).filter((r) => {
+      const age = r.posted_at ? now - Date.parse(r.posted_at) : -1;
+      return age >= MEDIAN_SKIP_DAYS * 86_400_000 && age < (MEDIAN_SKIP_DAYS + MEDIAN_DAYS) * 86_400_000;
+    });
+    const med = median(views(lastWeek).length >= MEDIAN_MIN_REELS ? views(lastWeek) : views(inWin ?? []));
     for (const r of inWin ?? []) {
       const ratio = med && r.views != null ? Math.round((r.views / med) * 100) / 100 : null;
       await sb.from('track_reels').update({ ratio }).eq('id', r.id);
