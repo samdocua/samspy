@@ -17,6 +17,8 @@
 //   v0.1.0 (2026-12-23) — initial.
 //   v0.1.1 (2026-12-23) — the phone CTA at the end of the reels (a note / widget on a phone screen) is
 //                         ignored when the text is read; repeats are found by the reel's own text.
+//   v0.2.0 (2026-12-23) — kind 'trackru': stepTrackRu() translates the texts into Russian (Gemini,
+//                         up to 25 texts per call, line breaks kept) → screen_ru, shown on hover.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { scReelsPage, ScNotFound, type IgPost } from '@/lib/scrape/sc';
@@ -170,5 +172,70 @@ export async function stepTrackScreen(sb: SupabaseClient): Promise<boolean> {
       }
     })
   );
+  return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Russian translation of the texts (shown on hover, put into the Sheet)
+
+const RU_MODEL = process.env.GEMINI_TRANSLATE_MODEL || 'gemini-3.5-flash-lite';
+const RU_PER_CALL = 25;
+
+async function translateBatch(texts: string[]): Promise<string[]> {
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error('GEMINI_API_KEY не задан');
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${RU_MODEL}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text:
+                'Translate each English text of this JSON array into natural, colloquial Russian (texts from Instagram reels about ' +
+                'relationships; keep the tone, slang and emoji; keep the line breaks as \\n). Answer with ONLY a JSON array of strings ' +
+                'of the same length and order.\n' + JSON.stringify(texts),
+            },
+          ],
+        },
+      ],
+      generationConfig: { temperature: 0.2, responseMimeType: 'application/json', maxOutputTokens: 8000 },
+    }),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(90_000),
+  });
+  const txt = await res.text();
+  if (!res.ok) throw new Error(`Gemini HTTP ${res.status}: ${txt.slice(0, 200)}`);
+  const j = JSON.parse(txt) as { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] };
+  const out = (j.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('');
+  const arr = JSON.parse(out.slice(out.indexOf('['), out.lastIndexOf(']') + 1));
+  if (!Array.isArray(arr) || arr.length !== texts.length) throw new Error('перевод: не тот размер ответа');
+  return arr.map((x) => String(x ?? '').trim());
+}
+
+export async function stepTrackRu(sb: SupabaseClient): Promise<boolean> {
+  const { data, error } = await sb.rpc('claim_track_ru', { n: RU_PER_CALL });
+  if (error) throw new Error(error.message);
+  const list = (data ?? []) as { id: string; screen_text: string }[];
+  if (!list.length) return false;
+  try {
+    const ru = await translateBatch(list.map((r) => r.screen_text));
+    for (let i = 0; i < list.length; i++) {
+      await sb.from('track_reels').update({ screen_ru: ru[i] || null, ru_error: ru[i] ? null : 'пустой перевод' }).eq('id', list[i].id);
+    }
+  } catch (e) {
+    // one by one, so a single odd text does not block the others
+    for (const r of list) {
+      try {
+        const [one] = await translateBatch([r.screen_text]);
+        await sb.from('track_reels').update({ screen_ru: one || null, ru_error: one ? null : 'пустой перевод' }).eq('id', r.id);
+      } catch (e2) {
+        await sb.from('track_reels').update({ ru_error: (e2 as Error).message.slice(0, 300) }).eq('id', r.id);
+      }
+    }
+    void e;
+  }
   return true;
 }

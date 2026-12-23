@@ -9,6 +9,9 @@
 //
 // Version history:
 //   v0.1.0 (2026-12-23) — initial (replaces the Virlo competitors view).
+//   v0.2.0 (2026-12-23) — tiles, two per row; the Russian translation pops up on hover over the text;
+//                         one card per text in both filters (the same text in several reels: the best
+//                         ratio is shown, with «N роликов · M аккаунтов»).
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -43,6 +46,8 @@ interface Reel {
   likes: number | null;
   display_url: string | null;
   screen_text: string | null;
+  screen_norm: string | null;
+  screen_ru: string | null;
   screen_wanted: boolean;
   screen_error: string | null;
   dup_of: string | null;
@@ -104,14 +109,31 @@ export default function TrackView() {
   }
 
   const pending = reels.filter((r) => r.screen_wanted).length;
+  // reels of one text (by its normalised form), for «N роликов · M аккаунтов»
+  const uses = useMemo(() => {
+    const m = new Map<string, { n: number; accounts: Set<string> }>();
+    for (const r of reels) {
+      if (!r.screen_norm) continue;
+      const u = m.get(r.screen_norm) ?? { n: 0, accounts: new Set<string>() };
+      u.n++;
+      u.accounts.add(r.username);
+      m.set(r.screen_norm, u);
+    }
+    return m;
+  }, [reels]);
+
   const shown = useMemo(() => {
-    let list = reels.filter((r) => !onlyAcc || r.username === onlyAcc);
-    if (filter === 'all') list = list.filter((r) => !r.dup_of);
-    else
-      list = list
-        .filter((r) => (r.ratio ?? 0) >= (group?.min_ratio ?? 3) && r.posted_at && Date.now() - new Date(r.posted_at).getTime() >= YOUNG_MS)
-        .sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0));
-    return list;
+    const list = reels.filter((r) => !onlyAcc || r.username === onlyAcc);
+    if (filter === 'all') return list.filter((r) => !r.dup_of);
+    // one card per text: the reel with the best ratio
+    const best = new Map<string, Reel>();
+    for (const r of list) {
+      if ((r.ratio ?? 0) < (group?.min_ratio ?? 3) || !r.posted_at || Date.now() - new Date(r.posted_at).getTime() < YOUNG_MS) continue;
+      const k = r.screen_norm || r.id;
+      const cur = best.get(k);
+      if (!cur || (r.ratio ?? 0) > (cur.ratio ?? 0)) best.set(k, r);
+    }
+    return Array.from(best.values()).sort((a, b) => (b.ratio ?? 0) - (a.ratio ?? 0));
   }, [reels, filter, onlyAcc, group]);
 
   return (
@@ -190,7 +212,7 @@ export default function TrackView() {
 
           <div className="flex flex-wrap items-center gap-2">
             <button className={`${btn} ${filter === 'viral' ? '!border-accent !bg-accent text-white' : ''}`} onClick={() => setFilter('viral')}>
-              Выбиваются (≥ {group.min_ratio}×)
+              Выбиваются (≥ {group.min_ratio}×, без повторов)
             </button>
             <button className={`${btn} ${filter === 'all' ? '!border-accent !bg-accent text-white' : ''}`} onClick={() => setFilter('all')}>
               Все тексты (без повторов)
@@ -208,29 +230,46 @@ export default function TrackView() {
               />
               ×
             </label>
-            <span className="ml-auto text-sm text-muted">{shown.length} роликов</span>
+            <span className="ml-auto text-sm text-muted">{shown.length} текстов</span>
           </div>
 
-          <div className="space-y-2">
-            {shown.map((r) => (
-              <div key={r.id} className="flex gap-3 rounded-xl border border-edge bg-white p-3">
-                <a href={r.url} target="_blank" rel="noreferrer" className="h-28 w-20 shrink-0 overflow-hidden rounded-lg bg-gray-100">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {r.display_url && <img src={r.display_url} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover" />}
-                </a>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                    <span className="font-medium text-gray-800">@{r.username}</span>
-                    <span>{day(r.posted_at)}</span>
-                    <span>👁 {fmt(r.views)}</span>
-                    {r.ratio != null && <span className={`rounded px-1.5 font-semibold ${r.ratio >= (group.min_ratio ?? 3) ? 'bg-green-100 text-green-800' : 'bg-gray-100'}`}>{r.ratio}×</span>}
+          <div className="grid gap-3 lg:grid-cols-2">
+            {shown.map((r) => {
+              const u = r.screen_norm ? uses.get(r.screen_norm) : undefined;
+              return (
+                <div key={r.id} className="flex gap-3 rounded-xl border border-edge bg-white p-3">
+                  <a href={r.url} target="_blank" rel="noreferrer" className="h-40 w-28 shrink-0 overflow-hidden rounded-lg bg-gray-100">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {r.display_url && <img src={r.display_url} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover" />}
+                  </a>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                      <span className="font-medium text-gray-800">@{r.username}</span>
+                      <span>{day(r.posted_at)}</span>
+                      <span>👁 {fmt(r.views)}</span>
+                      {r.ratio != null && (
+                        <span className={`rounded px-1.5 font-semibold ${r.ratio >= (group.min_ratio ?? 3) ? 'bg-green-100 text-green-800' : 'bg-gray-100'}`}>{r.ratio}×</span>
+                      )}
+                      {u && u.n > 1 && (
+                        <span className="rounded bg-amber-50 px-1.5 text-amber-800" title={Array.from(u.accounts).map((a) => '@' + a).join(', ')}>
+                          {u.n} роликов · {u.accounts.size} акк.
+                        </span>
+                      )}
+                    </div>
+                    <div className="group relative mt-1">
+                      <pre className="cursor-help whitespace-pre-wrap font-sans text-sm">
+                        {r.screen_wanted ? <span className="text-muted">читаю текст…</span> : r.screen_text || <span className="text-muted">{r.screen_error ?? '(без текста)'}</span>}
+                      </pre>
+                      {!r.screen_wanted && r.screen_text && (
+                        <div className="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-max max-w-sm whitespace-pre-wrap rounded-lg bg-gray-900 px-3 py-2 text-sm text-white shadow-lg group-hover:block">
+                          {r.screen_ru || 'перевод ещё готовится…'}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <pre className="mt-1 whitespace-pre-wrap font-sans text-sm">
-                    {r.screen_wanted ? <span className="text-muted">читаю текст…</span> : r.screen_text || <span className="text-muted">{r.screen_error ?? '(без текста)'}</span>}
-                  </pre>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
       )}
