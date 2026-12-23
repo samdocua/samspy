@@ -9,6 +9,10 @@
 //
 // Version history:
 //   v0.1.0 (2026-11-30) — initial.
+//   v0.2.0 (2026-12-23) — screenText(…, { ignorePhoneCta }) for «По конкурентам»: the call to action
+//                         at the end of such reels — a phone shown in hand with an app widget / a
+//                         handwritten note on its screen («ur stuck w me», «I miss you») — is left
+//                         out, so only the reel's own text is kept (and repeats are found by it).
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { ocrCarousel } from './ai';
@@ -26,14 +30,19 @@ const PROMPT =
   'Skip watermarks, @handles and app logos. Do NOT transcribe speech or lyrics that are only heard. ' +
   'If there is no text on screen, answer exactly: (без текста). No other words.';
 
-async function gemini(model: string, video: Buffer): Promise<string> {
+const NO_PHONE_CTA =
+  ' IGNORE completely any text that is shown ON A PHONE SCREEN inside the video (a phone held in hand, its home screen, ' +
+  'an app widget, a handwritten or sticky note on the phone, app UI, notifications) — that part is an ad / call to action. ' +
+  'Write only the text overlaid on the video itself.';
+
+async function gemini(model: string, video: Buffer, extra = ''): Promise<string> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error('GEMINI_API_KEY не задан');
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'video/mp4', data: video.toString('base64') } }, { text: PROMPT }] }],
+      contents: [{ role: 'user', parts: [{ inline_data: { mime_type: 'video/mp4', data: video.toString('base64') } }, { text: PROMPT + extra }] }],
       generationConfig: { temperature: 0, maxOutputTokens: 2000 },
     }),
     cache: 'no-store',
@@ -52,7 +61,8 @@ async function gemini(model: string, video: Buffer): Promise<string> {
 }
 
 /** Text on screen of one reel: whole video by Gemini, else its cover by Claude. */
-export async function screenText(videoUrl: string | null, coverUrl: string | null): Promise<string> {
+export async function screenText(videoUrl: string | null, coverUrl: string | null, opts?: { ignorePhoneCta?: boolean }): Promise<string> {
+  const extra = opts?.ignorePhoneCta ? NO_PHONE_CTA : '';
   if (videoUrl) {
     try {
       const v = await fetch(videoUrl, { cache: 'no-store', signal: AbortSignal.timeout(60_000) });
@@ -60,9 +70,9 @@ export async function screenText(videoUrl: string | null, coverUrl: string | nul
       const buf = Buffer.from(await v.arrayBuffer());
       if (buf.byteLength > MAX_BYTES) throw new Error('видео больше 18 МБ');
       try {
-        return await gemini(MODEL, buf);
+        return await gemini(MODEL, buf, extra);
       } catch (e) {
-        if ((e as { status?: number }).status === 404) return await gemini(FALLBACK_MODEL, buf);
+        if ((e as { status?: number }).status === 404) return await gemini(FALLBACK_MODEL, buf, extra);
         throw e;
       }
     } catch {

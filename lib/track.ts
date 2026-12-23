@@ -15,6 +15,8 @@
 //
 // Version history:
 //   v0.1.0 (2026-12-23) — initial.
+//   v0.1.1 (2026-12-23) — the phone CTA at the end of the reels (a note / widget on a phone screen) is
+//                         ignored when the text is read; repeats are found by the reel's own text.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { scReelsPage, ScNotFound, type IgPost } from '@/lib/scrape/sc';
@@ -140,7 +142,7 @@ export async function stepTrackScreen(sb: SupabaseClient): Promise<boolean> {
       while (next < list.length) {
         const r = list[next++];
         try {
-          const text = (await screenText(r.video_url, r.display_url)).trim();
+          const text = (await screenText(r.video_url, r.display_url, { ignorePhoneCta: true })).trim();
           const norm = normText(text);
           const { data: me } = await sb
             .from('track_reels')
