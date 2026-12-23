@@ -11,14 +11,19 @@
 //                   once more, then marked meta_error.
 // Each reel is fetched once (meta_at). When Apify refuses to start a run (no money, bad token),
 // the group pauses for 12 h with meta_error; nothing else in SamSpy is affected.
-// Env: APIFY_TOKEN; APIFY_META_ACTOR (default data-slayer~instagram-post-details);
+// Several Apify accounts: APIFY_TOKEN, then APIFY_TOKEN_2, APIFY_TOKEN_3 … — when one has no money
+// left (HTTP 402) the run is started with the next one. The run id is kept as «<n>:<runId>» so
+// polling uses the same account.
+// Env: APIFY_TOKEN (+ APIFY_TOKEN_2 …); APIFY_META_ACTOR (default data-slayer~instagram-post-details);
 // APIFY_META_BATCH (25); APIFY_META_MAX_USD (cap per run, 0.20).
 //
 // Version history:
 //   v0.1.0 (2026-12-23) — initial.
+//   v0.2.0 (2026-12-24) — several Apify tokens (APIFY_TOKEN_2 …): the next one is used when a token
+//                         has no money left.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { getRun, RUN_FAILED, shortcodeFromUrl } from '@/lib/carousels/apify';
+import { RUN_FAILED, shortcodeFromUrl } from '@/lib/carousels/apify';
 
 const API = 'https://api.apify.com/v2';
 const ACTOR = process.env.APIFY_META_ACTOR || 'data-slayer~instagram-post-details';
@@ -31,10 +36,27 @@ const PAUSE_NO_MONEY_MS = 12 * 60 * 60_000;
 const PAUSE_ERROR_MS = 60 * 60_000;
 const MAX_TRIES = 2;
 
-function token(): string {
-  const t = process.env.APIFY_TOKEN;
-  if (!t) throw new Error('APIFY_TOKEN is not set.');
-  return t;
+/** All configured Apify tokens, in order of use. */
+function tokens(): string[] {
+  const list = [process.env.APIFY_TOKEN];
+  for (let i = 2; i <= 9; i++) list.push(process.env[`APIFY_TOKEN_${i}`]);
+  const out = list.filter((t): t is string => !!t && t.trim() !== '').map((t) => t.trim());
+  if (!out.length) throw new Error('APIFY_TOKEN is not set.');
+  return out;
+}
+
+/** «<n>:<runId>» → token n and the Apify run id (old values without «n:» → the first token). */
+function splitRun(stored: string): { token: string; runId: string } {
+  const m = /^(\d+):(.+)$/.exec(stored);
+  const list = tokens();
+  const n = m ? Number(m[1]) : 0;
+  return { token: list[n] ?? list[0], runId: m ? m[2] : stored };
+}
+
+async function getRun(runId: string, tok: string): Promise<{ status: string; defaultDatasetId?: string }> {
+  const res = await fetch(`${API}/actor-runs/${runId}?token=${tok}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`Apify HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return ((await res.json()) as { data: { status: string; defaultDatasetId?: string } }).data;
 }
 
 interface MetaItem {
@@ -64,8 +86,8 @@ function itemCode(it: MetaItem): string {
   );
 }
 
-async function startRun(urls: string[]): Promise<string> {
-  const qs = new URLSearchParams({ token: token(), maxItems: String(urls.length), maxTotalChargeUsd: MAX_USD.toFixed(2) });
+async function startRunWith(tok: string, urls: string[]): Promise<string> {
+  const qs = new URLSearchParams({ token: tok, maxItems: String(urls.length), maxTotalChargeUsd: MAX_USD.toFixed(2) });
   const res = await fetch(`${API}/acts/${ACTOR}/runs?${qs}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -81,18 +103,33 @@ async function startRun(urls: string[]): Promise<string> {
   return (JSON.parse(txt) as { data: { id: string } }).data.id;
 }
 
-async function getItems(datasetId: string): Promise<MetaItem[]> {
-  const res = await fetch(`${API}/datasets/${datasetId}/items?clean=true&format=json&token=${token()}`, { cache: 'no-store' });
+async function getItems(datasetId: string, tok: string): Promise<MetaItem[]> {
+  const res = await fetch(`${API}/datasets/${datasetId}/items?clean=true&format=json&token=${tok}`, { cache: 'no-store' });
   if (!res.ok) throw new Error(`Apify HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
   return res.json() as Promise<MetaItem[]>;
 }
 
-async function abortRun(runId: string) {
-  await fetch(`${API}/actor-runs/${runId}/abort?token=${token()}`, { method: 'POST', cache: 'no-store' }).catch(() => {});
+async function abortRun(runId: string, tok: string) {
+  await fetch(`${API}/actor-runs/${runId}/abort?token=${tok}`, { method: 'POST', cache: 'no-store' }).catch(() => {});
 }
 
 const noMoney = (e: Error & { status?: number }) =>
   e.status === 402 || /not enough|insufficient|credit|usage limit|exceed|payment|balance/i.test(e.message);
+
+/** Starts the run with the first token that has money; returns «<n>:<runId>». */
+async function startRun(urls: string[]): Promise<string> {
+  const list = tokens();
+  let last: Error | null = null;
+  for (let n = 0; n < list.length; n++) {
+    try {
+      return `${n}:${await startRunWith(list[n], urls)}`;
+    } catch (e) {
+      last = e as Error;
+      if (!noMoney(last as Error & { status?: number })) throw last;
+    }
+  }
+  throw last ?? new Error('Apify: no token');
+}
 
 export async function stepTrackMeta(sb: SupabaseClient, groupId: string): Promise<boolean> {
   const now = Date.now();
@@ -156,14 +193,15 @@ async function finishRun(
   startedAt: string | null,
   release: (ms?: number, extra?: Record<string, unknown>) => PromiseLike<unknown>
 ): Promise<boolean> {
-  const run = await getRun(runId);
+  const { token: tok, runId: apifyId } = splitRun(runId);
+  const run = await getRun(apifyId, tok);
   const ended = run.status === 'SUCCEEDED' || RUN_FAILED.includes(run.status);
   if (!ended) {
-    if (startedAt && Date.now() - Date.parse(startedAt) > RUN_TIMEOUT_MS) await abortRun(runId);
+    if (startedAt && Date.now() - Date.parse(startedAt) > RUN_TIMEOUT_MS) await abortRun(apifyId, tok);
     await release(WAIT_MS);
     return true;
   }
-  const items = run.defaultDatasetId ? await getItems(run.defaultDatasetId).catch(() => [] as MetaItem[]) : [];
+  const items = run.defaultDatasetId ? await getItems(run.defaultDatasetId, tok).catch(() => [] as MetaItem[]) : [];
   const byCode = new Map<string, MetaItem>();
   for (const it of items) {
     const c = itemCode(it);
