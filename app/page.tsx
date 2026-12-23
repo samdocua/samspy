@@ -19,11 +19,13 @@
 //   v0.12.0 (2026-12-14) — «Персонаж» tab: AI check of AI-character frames (persona QA).
 //   v0.13.0 (2026-12-17) — «План» = posts for the accounts AI0101 … AI0202 (PostsPlanView), on both
 //                          platform pills; the carousel content plan (PlanView) is no longer shown.
+//   v0.14.0 (2026-12-23) — «По конкурентам» = folders of tracked accounts (TrackView), Instagram;
+//                          the Virlo competitors view is gone.
 'use client';
 
 import { useState } from 'react';
 import type { Platform } from '@/lib/types/db';
-import CompetitorsView from './components/CompetitorsView';
+import TrackView from './components/TrackView';
 import TopReelsView from './components/TopReelsView';
 import SearchView from './components/SearchView';
 import SlidesView from './components/SlidesView';
@@ -133,7 +135,7 @@ export default function Home() {
 
       {/* content — keyed by platform so switching resets view state */}
       {tab === 'competitors' && (
-        <CompetitorsView key={platform} platform={platform} />
+        <TrackView />
       )}
       {tab === 'search' && <SearchView key={platform} platform={platform} />}
       {tab === 'top' && <TopReelsView key={platform} platform={platform} />}
