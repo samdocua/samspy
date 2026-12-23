@@ -22,6 +22,8 @@
 //   v0.2.1 (2026-12-23) — the median (1×) is taken over reels 2–9 days old (the last week, without the
 //                         freshest that are still growing); fewer than MEDIAN_MIN_REELS there → over the
 //                         whole window. Ratios are still set for every reel of the window.
+//   v0.2.2 (2026-12-23) — translations are cleaned of HTML entities (&nbsp;, a stray «bsp;», &amp; …)
+//                         and spaces at line starts.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { scReelsPage, ScNotFound, type IgPost } from '@/lib/scrape/sc';
@@ -194,6 +196,19 @@ export async function stepTrackScreen(sb: SupabaseClient): Promise<boolean> {
 const RU_MODEL = process.env.GEMINI_TRANSLATE_MODEL || 'gemini-3.5-flash-lite';
 const RU_PER_CALL = 25;
 
+const ENTITIES: Record<string, string> = { nbsp: ' ', amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', laquo: '«', raquo: '»', mdash: '—', ndash: '–', hellip: '…' };
+
+/** Removes HTML entities the model sometimes leaks («&nbsp;», a cut «bsp;») and stray spaces. */
+export function cleanRu(t: string): string {
+  return t
+    .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
+    .replace(/&([a-z]+);/gi, (m, n) => ENTITIES[n.toLowerCase()] ?? m)
+    .replace(/(^|[\s\n])n?bsp;/g, '$1')
+    .replace(/[ \t\u00a0]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .trim();
+}
+
 async function translateBatch(texts: string[]): Promise<string[]> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error('GEMINI_API_KEY не задан');
@@ -225,7 +240,7 @@ async function translateBatch(texts: string[]): Promise<string[]> {
   const out = (j.candidates?.[0]?.content?.parts ?? []).filter((p) => !p.thought).map((p) => p.text ?? '').join('');
   const arr = JSON.parse(out.slice(out.indexOf('['), out.lastIndexOf(']') + 1));
   if (!Array.isArray(arr) || arr.length !== texts.length) throw new Error('перевод: не тот размер ответа');
-  return arr.map((x) => String(x ?? '').trim());
+  return arr.map((x) => cleanRu(String(x ?? '')));
 }
 
 export async function stepTrackRu(sb: SupabaseClient): Promise<boolean> {
