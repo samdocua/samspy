@@ -13,6 +13,9 @@
 //                         one card per text in both filters (the same text in several reels: the best
 //                         ratio is shown, with «N роликов · M аккаунтов»).
 //   v0.2.1 (2026-12-23) — hover tips on views, the × ratio and «N роликов · M акк.» explaining them.
+//   v0.2.2 (2026-12-23) — right of the text: likes / views % and engagement % (likes + comments +
+//                         shares + saves) / views, with hover tips; a copy button (two squares) copies
+//                         the text on screen.
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -45,6 +48,10 @@ interface Reel {
   posted_at: string | null;
   views: number | null;
   likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  saves: number | null;
+  reposts: number | null;
   display_url: string | null;
   screen_text: string | null;
   screen_norm: string | null;
@@ -59,6 +66,50 @@ const btn = 'rounded-lg border border-edge bg-white px-3 py-1.5 text-sm font-med
 const fmt = (n: number | null) => (n == null ? '—' : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n));
 const day = (s: string | null) => (s ? new Date(s).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : '—');
 const YOUNG_MS = 2 * 86_400_000;
+const pct = (a: number, v: number) => `${((a / v) * 100).toFixed(1).replace('.', ',')}%`;
+
+/** likes / views % and engagement % of a reel (null when there are no views). */
+function stats(r: Reel) {
+  const v = r.views ?? 0;
+  if (!v) return null;
+  const parts = [r.likes, r.comments, r.shares, r.saves].filter((x): x is number => x != null);
+  return {
+    likes: r.likes != null ? pct(r.likes, v) : null,
+    eng: parts.length ? pct(parts.reduce((a, b) => a + b, 0), v) : null,
+    hasMeta: r.shares != null || r.saves != null,
+  };
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      title="Скопировать текст"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+        } catch {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        setDone(true);
+        setTimeout(() => setDone(false), 1500);
+      }}
+      className="rounded-md border border-edge bg-white p-1 text-muted hover:text-gray-900"
+    >
+      {done ? (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
+      ) : (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+      )}
+    </button>
+  );
+}
 
 export default function TrackView() {
   const [groups, setGroups] = useState<Group[]>([]);
@@ -276,15 +327,47 @@ export default function TrackView() {
                         </span>
                       )}
                     </div>
-                    <div className="group relative mt-1">
-                      <pre className="cursor-help whitespace-pre-wrap font-sans text-sm">
-                        {r.screen_wanted ? <span className="text-muted">читаю текст…</span> : r.screen_text || <span className="text-muted">{r.screen_error ?? '(без текста)'}</span>}
-                      </pre>
-                      {!r.screen_wanted && r.screen_text && (
-                        <div className="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-max max-w-sm whitespace-pre-wrap rounded-lg bg-gray-900 px-3 py-2 text-sm text-white shadow-lg group-hover:block">
-                          {r.screen_ru || 'перевод ещё готовится…'}
-                        </div>
-                      )}
+                    <div className="mt-1 flex items-start gap-3">
+                      <div className="group relative min-w-0 flex-1">
+                        <pre className="cursor-help whitespace-pre-wrap font-sans text-sm">
+                          {r.screen_wanted ? <span className="text-muted">читаю текст…</span> : r.screen_text || <span className="text-muted">{r.screen_error ?? '(без текста)'}</span>}
+                        </pre>
+                        {!r.screen_wanted && r.screen_text && (
+                          <div className="pointer-events-none absolute left-0 top-full z-20 mt-1 hidden w-max max-w-sm whitespace-pre-wrap rounded-lg bg-gray-900 px-3 py-2 text-sm text-white shadow-lg group-hover:block">
+                            {r.screen_ru || 'перевод ещё готовится…'}
+                          </div>
+                        )}
+                      </div>
+                      {(() => {
+                        const st = stats(r);
+                        return (
+                          <div className="flex shrink-0 flex-col items-end gap-1 text-xs">
+                            {!r.screen_wanted && r.screen_text && <CopyButton text={r.screen_text} />}
+                            {st?.likes && (
+                              <span
+                                className="cursor-help rounded bg-pink-50 px-1.5 text-pink-800"
+                                title={`Лайки от просмотров: ${(r.likes ?? 0).toLocaleString('ru-RU')} лайков ÷ ${(r.views ?? 0).toLocaleString('ru-RU')} просмотров.`}
+                              >
+                                ♥ {st.likes}
+                              </span>
+                            )}
+                            {st?.eng && (
+                              <span
+                                className="cursor-help rounded bg-blue-50 px-1.5 text-blue-800"
+                                title={
+                                  `Вовлечённость: (лайки + комменты + отправки + сохранения) ÷ просмотры.\n` +
+                                  `Лайки ${(r.likes ?? 0).toLocaleString('ru-RU')} · комменты ${(r.comments ?? 0).toLocaleString('ru-RU')} · ` +
+                                  `отправки ${r.shares != null ? r.shares.toLocaleString('ru-RU') : '—'} · сохранения ${r.saves != null ? r.saves.toLocaleString('ru-RU') : '—'}` +
+                                  (r.reposts != null ? ` · репосты ${r.reposts.toLocaleString('ru-RU')} (не входят)` : '') +
+                                  (st.hasMeta ? '' : '\nОтправки и сохранения ещё не собраны (ролику меньше 2 дней) — пока только лайки и комменты.')
+                                }
+                              >
+                                ⚡ {st.eng}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
