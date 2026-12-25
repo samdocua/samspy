@@ -11,6 +11,7 @@
 //   /s/*, /api/s/*   — slides sent «На телефон»: the unguessable token in the link is the key
 //   /i/*, /api/i/*   — «С iPhone на комп» phone page: the token from the QR is the key
 //   /api/telegram/webhook — the bot's updates, checked by Telegram's secret header
+//   /api/mcp/<token> — «Совет по сценам» for ChatGPT: the token in the address is the key
 //   /api/persona/check, /api/advisor, /api/posts(/…) — also with «Authorization: Bearer <SAMSPY_API_TOKEN>» (no cookie), so Claude
 //                    from another chat can run persona checks; no other path accepts the token
 //
@@ -24,14 +25,15 @@
 //   v0.6.0 (2026-12-16) — …and for /api/advisor («совет моделей»).
 //   v0.7.0 (2026-12-17) — …and for /api/posts and /api/posts/:id («План»).
 //   v0.8.0 (2026-12-23) — …and for /api/video/analyze («Разбор видео»).
+//   v0.9.0 (2026-12-25) — …and for /api/council; /api/mcp/<token> is public (own token).
 
 import { NextResponse, type NextRequest } from 'next/server';
 import { AUTH_COOKIE, expectedAuthToken, safeEqual } from '@/lib/auth';
 
 // paths that also accept «Authorization: Bearer <SAMSPY_API_TOKEN>»
-const TOKEN_PATHS = ['/api/persona/check', '/api/advisor', '/api/posts', '/api/video/analyze'];
+const TOKEN_PATHS = ['/api/persona/check', '/api/advisor', '/api/posts', '/api/video/analyze', '/api/council'];
 
-const PUBLIC_PATHS = ['/login', '/api/auth', '/api/cron', '/s', '/api/s', '/i', '/api/i', '/api/telegram/webhook'];
+const PUBLIC_PATHS = ['/login', '/api/auth', '/api/cron', '/s', '/api/s', '/i', '/api/i', '/api/telegram/webhook', '/api/mcp'];
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
