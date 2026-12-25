@@ -59,6 +59,12 @@ Outlier ratio = views ÷ the creator's median views. A reel is flagged viral at
 кнопкой — оценка по токенам для Gemini (цены в `lib/slides/config.ts`); для fal
 стоимость видна только в биллинге fal.
 
+## Совет по сценам
+Проверка сцен пересобираемого ролика: оригинал сцены → стартовый кадр → видео. Сначала смотрит
+Gemini, после его «да» — Claude: похоже ли в целом на оригинал и нет ли косяков генерации.
+API — `/api/council/scenes` (Bearer), для ChatGPT — MCP `/api/mcp/<COUNCIL_MCP_TOKEN>`.
+Таблицы и бакет — `supabase/migration-043.sql`.
+
 ## Manual sync (before the cron runs)
 ```bash
 curl "http://localhost:3000/api/cron/sync?secret=YOUR_SAMSPY_SECRET"
@@ -77,3 +83,4 @@ Reading the catalog is free.
 - v0.4.1 (2026-11-18) — GPT Image через fal.ai (2.6/2.5 Flare+Sunburst, 2) вместо
   прямого OpenAI — без верификации организации. `OPENAI_API_KEY` → `FAL_KEY`.
 - v0.5.0 (2026-11-18) — вкладка «Карусели» (Apify + Claude OCR), migration-004.
+- v0.6.0 (2026-12-25) — «Совет по сценам» (API + MCP), migration-043.
