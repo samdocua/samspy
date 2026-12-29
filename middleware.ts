@@ -24,12 +24,13 @@
 //   v0.6.0 (2026-12-16) — …and for /api/advisor («совет моделей»).
 //   v0.7.0 (2026-12-17) — …and for /api/posts and /api/posts/:id («План»).
 //   v0.8.0 (2026-12-23) — …and for /api/video/analyze («Разбор видео»).
+//   v0.9.0 (2026-12-29) — …and for /api/uploads and /api/uploads/:id (own file intake).
 
 import { NextResponse, type NextRequest } from 'next/server';
 import { AUTH_COOKIE, expectedAuthToken, safeEqual } from '@/lib/auth';
 
 // paths that also accept «Authorization: Bearer <SAMSPY_API_TOKEN>»
-const TOKEN_PATHS = ['/api/persona/check', '/api/advisor', '/api/posts', '/api/video/analyze'];
+const TOKEN_PATHS = ['/api/persona/check', '/api/advisor', '/api/posts', '/api/video/analyze', '/api/uploads'];
 
 const PUBLIC_PATHS = ['/login', '/api/auth', '/api/cron', '/s', '/api/s', '/i', '/api/i', '/api/telegram/webhook'];
 

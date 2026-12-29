@@ -8,6 +8,9 @@
 //          title?, caption?, overlay?, music? }
 //        music — «Рекомендованная музыка»: one or more tracks, ["Artist — Title", …] or
 //        [{ artist, title, note? }] or a string with one track per line (≤ 10)
+//        media[].url / cover.url — any public https link, or file_url of POST /api/uploads (big files)
+//        replace: true — the other posts with the same title (any account) are deleted once this one
+//        is saved (a reworked «reel_84»); their ids come back in post.replaced
 //        -> { post: { … as above } }   media in post order; a carousel = several media
 //
 // Access: the app password (cookie) or «Authorization: Bearer <SAMSPY_API_TOKEN>» (middleware.ts).
@@ -17,6 +20,7 @@
 // Version history:
 //   v0.1.0 (2026-12-17) — initial.
 //   v0.2.0 (2026-12-29) — accounts AI0103, AI0203, AI0301; music.
+//   v0.3.0 (2026-12-29) — file_url of /api/uploads in media / cover; replace.
 
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase';
@@ -64,6 +68,7 @@ export async function POST(req: Request) {
       caption: str(body?.caption),
       overlay: str(body?.overlay),
       music: normMusic(body?.music),
+      replace: body?.replace === true,
       via: req.headers.get('authorization') ? 'api' : 'ui',
     });
     return NextResponse.json({ post: withUrl(new URL(req.url).origin)(post) });
