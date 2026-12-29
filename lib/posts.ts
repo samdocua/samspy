@@ -1,4 +1,4 @@
-// SamSpy — «План»: posts ready for the accounts AI0101, AI0102, AI0201, AI0202 (server only)
+// SamSpy — «План»: posts ready for the accounts AI0101 … AI0301 (POST_ACCOUNTS, server only)
 //
 // Claude (from a chat, Bearer SAMSPY_API_TOKEN) or the app adds a post: photos / videos (by URL or
 // as data URLs), an optional cover, the text on the photo / video, the caption, a title for
@@ -13,6 +13,8 @@
 //
 // Version history:
 //   v0.1.0 (2026-12-17) — initial.
+//   v0.2.0 (2026-12-29) — accounts AI0103, AI0203, AI0301; «Рекомендованная музыка»: music = one or
+//                         more tracks («Artist — Title»), sent by the model with the post.
 
 import { randomBytes } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -21,7 +23,9 @@ import { cleanMedia } from '@/lib/media/clean';
 import type { ShareItem, SharePublic } from '@/lib/shares';
 
 const BUCKET = 'shares';
-export const POST_ACCOUNTS = ['ai0101', 'ai0102', 'ai0201', 'ai0202'] as const;
+export const POST_ACCOUNTS = ['ai0101', 'ai0102', 'ai0103', 'ai0201', 'ai0202', 'ai0203', 'ai0301'] as const;
+export const ACCOUNTS_HINT = `account: ${POST_ACCOUNTS.join(' | ')}`;
+export const MAX_TRACKS = 10;
 export type PostAccount = (typeof POST_ACCOUNTS)[number];
 export const MAX_MEDIA = 20;
 const MAX_BYTES = 50 * 1024 * 1024; // Supabase Free: 50 MB per file
@@ -30,6 +34,30 @@ const FETCH_TIMEOUT_MS = 120_000;
 export function normAccount(a: unknown): PostAccount | null {
   const s = String(a ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
   return (POST_ACCOUNTS as readonly string[]).includes(s) ? (s as PostAccount) : null;
+}
+
+/**
+ * Recommended tracks: a string (one per line), or a list of strings / { artist, title, note? }.
+ * → up to MAX_TRACKS lines «Artist — Title (note)», ≤ 200 characters each.
+ */
+export function normMusic(v: unknown): string[] {
+  const raw: unknown[] = Array.isArray(v) ? v : typeof v === 'string' ? v.split('\n') : [];
+  const out: string[] = [];
+  for (const x of raw) {
+    let t = '';
+    if (typeof x === 'string') t = x;
+    else if (x && typeof x === 'object') {
+      const o = x as Record<string, unknown>;
+      const artist = typeof o.artist === 'string' ? o.artist.trim() : '';
+      const title = typeof o.title === 'string' ? o.title.trim() : typeof o.track === 'string' ? o.track.trim() : '';
+      const note = typeof o.note === 'string' ? o.note.trim() : '';
+      t = [artist, title].filter(Boolean).join(' — ') + (note ? ` (${note})` : '');
+    }
+    t = t.replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (t && !out.includes(t)) out.push(t);
+    if (out.length >= MAX_TRACKS) break;
+  }
+  return out;
 }
 
 export interface MediaIn {
@@ -44,6 +72,7 @@ export interface CreatePostInput {
   title?: string | null;
   caption?: string | null;
   overlay?: string | null;
+  music?: string[];
   via?: 'api' | 'ui';
 }
 
@@ -55,6 +84,7 @@ interface PostRow {
   title: string | null;
   caption: string | null;
   overlay: string | null;
+  music: string[] | null;
   files: string[];
   cover: string | null;
 }
@@ -67,6 +97,7 @@ export interface PostPublic {
   title: string | null;
   caption: string | null;
   overlay: string | null;
+  music: string[];
   items: ShareItem[];
   cover: ShareItem | null;
   created_at: string;
@@ -94,6 +125,7 @@ function toPublic(sb: SupabaseClient, r: PostRow): PostPublic {
     title: r.title,
     caption: r.caption,
     overlay: r.overlay,
+    music: r.music ?? [],
     items: r.files.map((p) => item(sb, p)),
     cover: r.cover ? item(sb, r.cover) : null,
     created_at: r.created_at,
@@ -207,6 +239,7 @@ export async function createPost(sb: SupabaseClient, input: CreatePostInput): Pr
       title: input.title?.trim() || null,
       caption: input.caption?.trim() || null,
       overlay: input.overlay?.trim() || null,
+      music: input.music ?? [],
       via: input.via ?? 'api',
     })
     .select('*')
@@ -252,12 +285,13 @@ export async function listPosts(sb: SupabaseClient, account?: PostAccount | null
 export async function updatePost(
   sb: SupabaseClient,
   id: string,
-  patch: { title?: string | null; caption?: string | null; overlay?: string | null; account?: PostAccount }
+  patch: { title?: string | null; caption?: string | null; overlay?: string | null; music?: string[]; account?: PostAccount }
 ): Promise<PostPublic | null> {
-  const upd: Record<string, string | null> = {};
+  const upd: Record<string, string | string[] | null> = {};
   for (const k of ['title', 'caption', 'overlay'] as const) if (k in patch) upd[k] = patch[k]?.trim() || null;
+  if (patch.music) upd.music = patch.music;
   if (patch.account) upd.account = patch.account;
-  if (!Object.keys(upd).length) throw new Error('нечего менять: title, caption, overlay, account');
+  if (!Object.keys(upd).length) throw new Error('нечего менять: title, caption, overlay, music, account');
   const { data, error } = await sb.from('account_posts').update(upd).eq('id', id).select('*').maybeSingle<PostRow>();
   if (error) throw new Error(error.message);
   return data ? toPublic(sb, data) : null;
@@ -282,6 +316,7 @@ export async function getPostShare(sb: SupabaseClient, token: string): Promise<S
     title: p.title || `Пост · ${p.account.toUpperCase()}`,
     caption: p.caption,
     overlay: p.overlay,
+    music: p.music,
     location: null,
     items: p.items,
     cover: p.cover,

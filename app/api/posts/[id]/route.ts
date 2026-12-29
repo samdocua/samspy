@@ -1,16 +1,17 @@
 // SamSpy — /api/posts/:id: one post of «План»
 //
-//   PATCH  { title?, caption?, overlay?, account? }  -> { post }   (fix the texts or move the post)
+//   PATCH  { title?, caption?, overlay?, music?, account? }  -> { post }   (fix the texts / music or move the post)
 //   DELETE                                           -> { ok }     «✓ Опубликовано»: the post and its
 //                                                                  files are deleted, the QR link stops
 // Access: the app password (cookie) or Bearer SAMSPY_API_TOKEN (middleware.ts).
 //
 // Version history:
 //   v0.1.0 (2026-12-17) — initial.
+//   v0.2.0 (2026-12-29) — music; accounts from POST_ACCOUNTS.
 
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase';
-import { deletePost, normAccount, updatePost } from '@/lib/posts';
+import { ACCOUNTS_HINT, deletePost, normAccount, normMusic, updatePost } from '@/lib/posts';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,9 +23,10 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   const body: any = await req.json().catch(() => ({}));
   const patch: Parameters<typeof updatePost>[2] = {};
   for (const k of ['title', 'caption', 'overlay'] as const) if (k in (body ?? {})) patch[k] = typeof body[k] === 'string' ? body[k] : null;
+  if (body && 'music' in body) patch.music = normMusic(body.music);
   if (body?.account != null) {
     const a = normAccount(body.account);
-    if (!a) return NextResponse.json({ error: 'account: ai0101 | ai0102 | ai0201 | ai0202' }, { status: 400 });
+    if (!a) return NextResponse.json({ error: ACCOUNTS_HINT }, { status: 400 });
     patch.account = a;
   }
   try {

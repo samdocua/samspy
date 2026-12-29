@@ -17,6 +17,8 @@
 //   v0.5.1 (2026-12-04) — location hint: type the name, pick the row with this address under it.
 //   v0.6.0 (2026-12-17) — a post of «План» (share.plan): no «удалятся через N дн.» and no «Удалить»
 //                         (the post goes away with «✓ Опубликовано» on the computer).
+//   v0.7.0 (2026-12-29) — «Рекомендованная музыка» of a «План» post: each track with «Скопировать»
+//                         (paste it into the Instagram music search).
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -73,6 +75,19 @@ export default function ShareClient({ share }: { share: SharePublic }) {
 
   const photos = share.items.filter((i) => i.kind === 'image').length;
   const videos = share.items.length - photos;
+
+  async function copyTrack(i: number, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.getElementById(`share-music${i}`) as HTMLInputElement | null;
+      ta?.focus();
+      ta?.select();
+      return;
+    }
+    setCopied(`music${i}`);
+    setTimeout(() => setCopied((c) => (c === `music${i}` ? null : c)), 1500);
+  }
 
   async function copyText(which: 'caption' | 'overlay' | 'place' | 'address') {
     const text =
@@ -223,6 +238,22 @@ export default function ShareClient({ share }: { share: SharePublic }) {
             rows={Math.min(6, share.overlay.split('\n').length + 1)}
             className="w-full resize-none bg-transparent text-[15px] leading-snug outline-none"
           />
+        </div>
+      )}
+
+      {share.music && share.music.length > 0 && (
+        <div className="mt-3 rounded-xl border border-edge bg-white p-3">
+          <span className="text-xs font-medium text-muted">Рекомендованная музыка</span>
+          <div className="mt-2 space-y-2">
+            {share.music.map((t, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <input id={`share-music${i}`} readOnly value={t} className="h-10 min-w-0 flex-1 bg-transparent text-[15px] outline-none" />
+                <button onClick={() => void copyTrack(i, t)} className="h-10 shrink-0 rounded-lg bg-gray-900 px-3 text-sm font-semibold text-white">
+                  {copied === `music${i}` ? '✓' : 'Скопировать'}
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

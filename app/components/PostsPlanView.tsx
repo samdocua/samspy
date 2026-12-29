@@ -1,4 +1,4 @@
-// SamSpy — PostsPlanView («План»): posts ready for the accounts AI0101, AI0102, AI0201, AI0202
+// SamSpy — PostsPlanView («План»): posts ready for the accounts AI0101 … AI0301
 //
 // Sub-tabs per account (with the number of posts). Every post is a card: a preview (the photo, the
 // first frame of the video, «1/N» for a carousel) and its QR right away — scan it from the list and
@@ -10,13 +10,15 @@
 //
 // Version history:
 //   v0.1.0 (2026-12-17) — initial (replaces the carousel content plan).
+//   v0.2.0 (2026-12-29) — accounts AI0103, AI0203, AI0301; «Рекомендованная музыка» in the post
+//                         (each track with «Скопировать»).
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 
-type Account = 'ai0101' | 'ai0102' | 'ai0201' | 'ai0202';
-const ACCOUNTS: Account[] = ['ai0101', 'ai0102', 'ai0201', 'ai0202'];
+const ACCOUNTS = ['ai0101', 'ai0102', 'ai0103', 'ai0201', 'ai0202', 'ai0203', 'ai0301'] as const;
+type Account = (typeof ACCOUNTS)[number];
 const label = (a: string) => a.toUpperCase();
 
 interface Item {
@@ -33,6 +35,7 @@ interface Post {
   title: string | null;
   caption: string | null;
   overlay: string | null;
+  music?: string[];
   items: Item[];
   cover: Item | null;
   created_at: string;
@@ -261,6 +264,22 @@ export default function PostsPlanView({ visible }: { visible: boolean }) {
                   <pre className="whitespace-pre-wrap rounded-lg border border-edge bg-gray-50 p-3 font-sans text-sm">{text}</pre>
                 </div>
               ) : null
+            )}
+
+            {open.music && open.music.length > 0 && (
+              <div className="mt-4">
+                <p className="mb-1 text-sm font-medium">Рекомендованная музыка</p>
+                <ul className="space-y-1">
+                  {open.music.map((t, i) => (
+                    <li key={i} className="flex items-center justify-between gap-2 rounded-lg border border-edge bg-gray-50 px-3 py-2 text-sm">
+                      <span>🎵 {t}</span>
+                      <button className={btnCls} onClick={() => void doCopy(`music${i}`, t)}>
+                        {copied === `music${i}` ? '✓ Скопировано' : 'Скопировать'}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
 
             <div className="mt-5 flex justify-end">

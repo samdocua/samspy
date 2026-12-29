@@ -69,6 +69,8 @@ export interface SharePublic {
   expires_at: string;
   /** a post of «План» (lib/posts.ts): no expiry, no «Удалить» on the phone */
   plan?: { account: string };
+  /** «Рекомендованная музыка» of a «План» post */
+  music?: string[];
 }
 
 export interface ShareListItem {

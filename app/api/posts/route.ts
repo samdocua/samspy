@@ -1,10 +1,13 @@
-// SamSpy — /api/posts: «План» — posts ready for the accounts AI0101, AI0102, AI0201, AI0202
+// SamSpy — /api/posts: «План» — posts ready for the accounts AI0101, AI0102, AI0103, AI0201, AI0202,
+//   AI0203, AI0301
 //
 //   GET  ?account=ai0101  -> { posts: [{ id, account, token, phone_url, title, caption, overlay,
-//                                       items: [{ name, url, type, kind }], cover, created_at }] }
-//                            (no account: all four, oldest first)
+//                                       music, items: [{ name, url, type, kind }], cover, created_at }] }
+//                            (no account: all of them, oldest first)
 //   POST { account, media: [{ url } | { data: dataURL }], cover?: { url } | { data },
-//          title?, caption?, overlay? }
+//          title?, caption?, overlay?, music? }
+//        music — «Рекомендованная музыка»: one or more tracks, ["Artist — Title", …] or
+//        [{ artist, title, note? }] or a string with one track per line (≤ 10)
 //        -> { post: { … as above } }   media in post order; a carousel = several media
 //
 // Access: the app password (cookie) or «Authorization: Bearer <SAMSPY_API_TOKEN>» (middleware.ts).
@@ -13,10 +16,11 @@
 //
 // Version history:
 //   v0.1.0 (2026-12-17) — initial.
+//   v0.2.0 (2026-12-29) — accounts AI0103, AI0203, AI0301; music.
 
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase';
-import { MAX_MEDIA, createPost, listPosts, normAccount, type MediaIn } from '@/lib/posts';
+import { ACCOUNTS_HINT, MAX_MEDIA, createPost, listPosts, normAccount, normMusic, type MediaIn } from '@/lib/posts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,7 +32,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const raw = url.searchParams.get('account');
   const account = raw ? normAccount(raw) : null;
-  if (raw && !account) return NextResponse.json({ error: 'account: ai0101 | ai0102 | ai0201 | ai0202' }, { status: 400 });
+  if (raw && !account) return NextResponse.json({ error: ACCOUNTS_HINT }, { status: 400 });
   try {
     const posts = await listPosts(createServiceClient(), account);
     return NextResponse.json({ posts: posts.map(withUrl(url.origin)) });
@@ -46,7 +50,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Некорректный JSON (или тело больше 4,5 МБ — большие файлы шли ссылкой).' }, { status: 400 });
   }
   const account = normAccount(body?.account);
-  if (!account) return NextResponse.json({ error: 'account: ai0101 | ai0102 | ai0201 | ai0202' }, { status: 400 });
+  if (!account) return NextResponse.json({ error: ACCOUNTS_HINT }, { status: 400 });
   const media: MediaIn[] = Array.isArray(body?.media) ? body.media : [];
   if (!media.length) return NextResponse.json({ error: 'media: хотя бы один файл ({ url } или { data })' }, { status: 400 });
   if (media.length > MAX_MEDIA) return NextResponse.json({ error: `media: не больше ${MAX_MEDIA}` }, { status: 400 });
@@ -59,6 +63,7 @@ export async function POST(req: Request) {
       title: str(body?.title),
       caption: str(body?.caption),
       overlay: str(body?.overlay),
+      music: normMusic(body?.music),
       via: req.headers.get('authorization') ? 'api' : 'ui',
     });
     return NextResponse.json({ post: withUrl(new URL(req.url).origin)(post) });
