@@ -15,12 +15,16 @@
 //   v0.1.0 (2026-12-17) — initial.
 //   v0.2.0 (2026-12-29) — accounts AI0103, AI0203, AI0301; «Рекомендованная музыка»: music = one or
 //                         more tracks («Artist — Title»), sent by the model with the post.
+//   v0.3.0 (2026-12-29) — media / cover by file_url of /api/uploads (lib/uploads.ts): read straight
+//                         from the storage, the raw upload deleted once the post has its cleaned copy;
+//                         replace: true — a post with the same title (any account) is replaced.
 
 import { randomBytes } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import sharp from 'sharp';
 import { cleanMedia } from '@/lib/media/clean';
 import type { ShareItem, SharePublic } from '@/lib/shares';
+import { downloadUpload, removeUploads, uploadIdFromUrl } from '@/lib/uploads';
 
 const BUCKET = 'shares';
 export const POST_ACCOUNTS = ['ai0101', 'ai0102', 'ai0103', 'ai0201', 'ai0202', 'ai0203', 'ai0301'] as const;
@@ -73,6 +77,8 @@ export interface CreatePostInput {
   caption?: string | null;
   overlay?: string | null;
   music?: string[];
+  /** delete the other posts with the same title (after this one is saved) */
+  replace?: boolean;
   via?: 'api' | 'ui';
 }
 
@@ -101,6 +107,8 @@ export interface PostPublic {
   items: ShareItem[];
   cover: ShareItem | null;
   created_at: string;
+  /** ids of the posts with the same title deleted by replace: true */
+  replaced?: string[];
 }
 
 const TYPES: Record<string, { type: string; kind: 'image' | 'video' }> = {
@@ -135,7 +143,8 @@ function toPublic(sb: SupabaseClient, r: PostRow): PostPublic {
 const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1\]?$|\[?f[cd][0-9a-f]{2}:)/i;
 
 /** The media as bytes: a data URL, or an https link (no private hosts, ≤ 50 MB). */
-async function load(m: MediaIn, what: string): Promise<{ bytes: Uint8Array; type: string; name: string }> {
+async function load(sb: SupabaseClient, m: MediaIn, what: string): Promise<{ bytes: Uint8Array; type: string; name: string }> {
+  if (m?.url && uploadIdFromUrl(m.url)) return downloadUpload(sb, m.url, what);
   if (m?.data) {
     const d = /^data:((?:image|video)\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(m.data);
     if (!d) throw new Error(`${what}: data должен быть data:image/… или data:video/…;base64,…`);
@@ -223,10 +232,10 @@ export async function createPost(sb: SupabaseClient, input: CreatePostInput): Pr
   if (input.media.length > MAX_MEDIA) throw new Error(`media: не больше ${MAX_MEDIA} файлов`);
   // download and clean everything first: nothing is stored if one file fails
   const files = [];
-  for (let i = 0; i < input.media.length; i++) files.push(await clean(await load(input.media[i], `media[${i}]`), `media[${i}]`));
+  for (let i = 0; i < input.media.length; i++) files.push(await clean(await load(sb, input.media[i], `media[${i}]`), `media[${i}]`));
   let cover: Awaited<ReturnType<typeof clean>> | null = null;
   if (input.cover && (input.cover.url || input.cover.data)) {
-    cover = await clean(await load(input.cover, 'cover'), 'cover');
+    cover = await clean(await load(sb, input.cover, 'cover'), 'cover');
     if (cover.kind !== 'image') throw new Error('cover: нужна картинка');
   }
 
@@ -266,6 +275,21 @@ export async function createPost(sb: SupabaseClient, input: CreatePostInput): Pr
       .select('*')
       .single<PostRow>();
     if (e2 || !done) throw new Error(e2?.message ?? 'не удалось сохранить файлы поста');
+    // the raw uploads are not needed any more: the post has its own copies without metadata
+    const used = [...input.media, ...(input.cover ? [input.cover] : [])]
+      .map((m) => (m?.url ? uploadIdFromUrl(m.url) : null))
+      .filter((x): x is string => !!x);
+    await removeUploads(sb, used).catch(() => {});
+    if (input.replace && done.title) {
+      const { data: same } = await sb
+        .from('account_posts')
+        .select('id,title')
+        .neq('id', done.id)
+        .ilike('title', done.title.replace(/[\\%_]/g, (c) => '\\' + c))
+        .returns<{ id: string; title: string | null }[]>();
+      for (const old of same ?? []) await deletePost(sb, old.id).catch(() => {});
+      return { ...toPublic(sb, done), replaced: (same ?? []).map((x) => x.id) };
+    }
     return toPublic(sb, done);
   } catch (e) {
     await removeFiles(sb, paths).catch(() => {});
