@@ -2,6 +2,8 @@
 //
 // Version history:
 //   v0.1.0 (2026-11-17) — Browser (anon) + server (service-role) clients.
+//   v0.1.1 (2026-12-31) — the server client never uses the Next.js Data Cache (fetch cache:
+//                         'no-store'): pages such as /s/<token> showed old data after a PATCH.
 //
 // The service-role client bypasses Row Level Security and must NEVER be
 // imported into client components. It's only used in API routes / cron.
@@ -33,5 +35,8 @@ export function createServiceClient(): SupabaseClient {
   }
   return createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
+    // Next.js caches fetch() results of server components (Data Cache) — the database must always
+    // be read live, otherwise the phone page /s/<token> keeps an old caption after PATCH.
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: 'no-store' }) },
   });
 }

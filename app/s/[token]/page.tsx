@@ -4,6 +4,7 @@
 // Version history:
 //   v0.1.0 (2026-11-26) — initial.
 //   v0.2.0 (2026-11-29) — «Файлообмен» shares too; neutral title.
+//   v0.2.1 (2026-12-31) — fetchCache 'force-no-store': always the current post (caption, title, music).
 
 import type { Metadata } from 'next';
 import { createServiceClient } from '@/lib/supabase';
@@ -11,6 +12,8 @@ import { getShare } from '@/lib/shares';
 import ShareClient from './ShareClient';
 
 export const dynamic = 'force-dynamic';
+export const fetchCache = 'force-no-store';
+export const revalidate = 0;
 
 export const metadata: Metadata = {
   title: 'SamSpy',
