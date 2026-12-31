@@ -31,10 +31,12 @@
 //                         outfit, background); one automatic retry for frames the model gave no answer
 //                         for (merged, tokens and cost added up); OpenAI cost: gpt-5.4 / mini / nano
 //                         prices incl. cached input (usage.prompt_tokens_details.cached_tokens).
+//   v0.3.0 (2026-12-31) — mode «cover»: the persona prompt for covers — no rule about the eyes
+//                         (closed / half-closed / hidden eyes and a sleepy look are never reported).
 
 export type Provider = 'claude' | 'gemini' | 'openai';
 export type Status = 'ok' | 'warn' | 'fail';
-export type Mode = 'persona' | 'body';
+export type Mode = 'persona' | 'body' | 'cover';
 export const ISSUE_TYPES = ['identity', 'angle', 'consistency', 'accessory', 'artifact', 'framing', 'body', 'outfit', 'background', 'other'] as const;
 
 export interface Issue {
@@ -113,15 +115,15 @@ export class CheckError extends Error {
   }
 }
 
-const PROMPT = (accessory: string | undefined) => `Image 1 is the MASTER reference of an AI character (front view). The next images are other angles of the SAME character; each has an id and an expected angle (directions are relative to the IMAGE, not to the person).
+const PROMPT = (accessory: string | undefined, cover = false) => `Image 1 is the MASTER reference of an AI character (front view). The next images are other angles of the SAME character; each has an id and an expected angle (directions are relative to the IMAGE, not to the person).
 For EACH image check:
 1. identity — same person as Image 1 (face shape, eyes, brows, nose, lips, age). Not plastic/waxy skin.
 2. angle — matches the expected angle, including left/right direction; profile ≈90°, three-quarter ≈45°; low-angle shots really show the underside of the chin.
 3. consistency — same hair (color, length, part), same clothing and jewelry as Image 1; nothing added or missing.
-4. accessory — ${accessory ? `the accessory «${accessory}» must be identical to Image 1: shape, thickness, color, details; correct perspective; temples over the ears; lenses clear, no milky glare hiding the eyes.` : '(no accessory in this variant — skip; but report glasses or other accessories that appear although Image 1 has none).'}
+4. accessory — ${accessory ? `the accessory «${accessory}» must be identical to Image 1: shape, thickness, color, details; correct perspective; temples over the ears;${cover ? '' : ' lenses clear, no milky glare hiding the eyes.'}` : '(no accessory in this variant — skip; but report glasses or other accessories that appear although Image 1 has none).'}
 5. artifact — extra/deformed hands or fingers, doubled hair strands, text, watermarks, stains on the plain light grey background, halos after upscaling.
 6. framing (MANDATORY, every image) — the whole head is inside the frame: the crown and the hair are not cut by the edge of the image, and a strip of background is visible above the head. Any cut of the head (crown, hair, chin) is ALWAYS severity "fail", type "framing".
-Severity: "fail" if an ordinary viewer would notice it or it breaks the reference (wrong direction, other person, eyes hidden); small things visible only zoomed in are "warn". Do not invent problems. Also report a sleepy / half-closed or unfocused look as "warn" (identity) when Image 1 has open, alert eyes.
+${cover ? 'These are COVERS: closed, half-closed or hidden eyes and a sleepy look are allowed — never report the eyes in any way.\n' : ''}Severity: "fail" if an ordinary viewer would notice it or it breaks the reference (wrong direction, other person${cover ? '' : ', eyes hidden'}); small things visible only zoomed in are "warn". Do not invent problems.${cover ? '' : ' Also report a sleepy / half-closed or unfocused look as "warn" (identity) when Image 1 has open, alert eyes.'}
 Write every message in Russian, at most 20 words, saying where exactly in the image.
 Answer with ONLY this JSON, one entry per checked image (not for Image 1), in the same order:
 {"results":[{"id":"<id>","status":"ok|warn|fail","issues":[{"type":"identity|angle|consistency|accessory|artifact|framing|other","severity":"warn|fail","message":"..."}]}],"summary":"1–2 sentences in Russian about the whole set"}`;
@@ -163,7 +165,7 @@ function buildParts(input: CheckInput): Part[] {
     parts.push({ kind: 'text', text: `Image ${i + 2} — id "${f.id}", expected${body ? '' : ' angle'}: ${f.expected || 'not specified'}.` });
     parts.push(img(f.image, `кадр ${f.id}`));
   });
-  parts.push({ kind: 'text', text: body ? BODY_PROMPT : PROMPT(input.accessory?.trim() || undefined) });
+  parts.push({ kind: 'text', text: body ? BODY_PROMPT : PROMPT(input.accessory?.trim() || undefined, input.mode === 'cover') });
   return parts;
 }
 
