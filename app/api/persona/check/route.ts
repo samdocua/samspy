@@ -1,6 +1,6 @@
 // SamSpy — POST /api/persona/check: AI check of AI-character frames (persona QA)
 //
-//   body: { mode?: 'persona' | 'body', provider: 'claude'|'gemini'|'openai', reference: dataURL (front),
+//   body: { mode?: 'persona' | 'body' | 'cover', provider: 'claude'|'gemini'|'openai', reference: dataURL (front),
 //           variant, accessory?, images: [{ id, image: dataURL, expected }] (up to 4) }
 //   -> { model, provider, results: [{ id, status, issues: [{type, severity, message}] }], summary,
 //        input_tokens, output_tokens, cost_usd }
@@ -18,6 +18,7 @@
 //   v0.1.0 (2026-12-14) — initial.
 //   v0.2.0 (2026-12-14) — mode «body»: figure frames (chin to feet) against the outfit reference;
 //                         no head rule. Mode saved with the variant as «body:<variant>».
+//   v0.3.0 (2026-12-31) — mode «cover»: covers, no rule about the eyes; saved as «cover:<variant>».
 
 import { NextResponse } from 'next/server';
 import { createServiceClient } from '@/lib/supabase';
@@ -45,10 +46,10 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: 'Некорректный JSON (или тело больше 4,5 МБ).' }, { status: 400 });
   }
-  if (body?.mode && body.mode !== 'persona' && body.mode !== 'body') {
-    return NextResponse.json({ error: 'mode: persona | body' }, { status: 400 });
+  if (body?.mode && body.mode !== 'persona' && body.mode !== 'body' && body.mode !== 'cover') {
+    return NextResponse.json({ error: 'mode: persona | body | cover' }, { status: 400 });
   }
-  const mode: Mode = body?.mode === 'body' ? 'body' : 'persona';
+  const mode: Mode = body?.mode === 'body' ? 'body' : body?.mode === 'cover' ? 'cover' : 'persona';
   const provider = body?.provider as Provider;
   if (!PROVIDERS.includes(provider)) return NextResponse.json({ error: 'provider: claude | gemini | openai' }, { status: 400 });
   if (!KEYS[provider]) return NextResponse.json({ skipped: true, provider, reason: `ключ для ${provider} не задан` });
@@ -71,7 +72,7 @@ export async function POST(req: Request) {
       .insert({
         provider: out.provider,
         model: out.model,
-        variant: mode === 'body' ? `body:${input.variant || ''}` : input.variant || null,
+        variant: mode === 'persona' ? input.variant || null : `${mode}:${input.variant || ''}`,
         accessory: input.accessory || null,
         frames: input.images.map((f) => f.id),
         results: out.results,
